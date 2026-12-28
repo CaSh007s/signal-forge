@@ -3,6 +3,9 @@
 import json
 import os
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from threading import Event
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import AsyncMock, Mock, patch
@@ -167,15 +170,102 @@ class ReportTests(TestCase):
     def test_failed_commit_preserves_saved_report_and_marker(self) -> None:
         original = self.analyze()
         self.agent.return_value = {"messages": [SimpleNamespace(content="Uncommitted")]}
-        with patch.object(Session, "commit", side_effect=RuntimeError("fixture")):
+        commit = Session.commit
+        failed = False
+
+        def fail_report_commit(db: Session) -> None:
+            nonlocal failed
+            if self.agent.await_count == 2 and not failed:
+                failed = True
+                raise RuntimeError("fixture")
+            commit(db)
+
+        with patch.object(Session, "commit", fail_report_commit):
             response = self.client.post("/api/analyze", json={"query": "IBM", "force_regenerate": True})
         self.assertEqual(response.status_code, 500)
+        self.assertTrue(failed)
         self.redis.setex.assert_called_once()
         self.assertEqual(self.analyze(), original)
         self.assertEqual(self.agent.await_count, 2)
 
+    @contextmanager
+    def paused_analysis(self, expected: int = 409, force: bool = True) -> Iterator[None]:
+        from app.models import PendingAnalysis
+
+        started, resume = Event(), Event()
+
+        def delayed(state: dict) -> dict:
+            started.set()
+            if not resume.wait(10):
+                raise TimeoutError("Test did not release agent")
+            return {"messages": [SimpleNamespace(content="Late result")]}
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            self.agent.side_effect = delayed
+            late = worker.submit(self.client.post, "/api/analyze", json={
+                "query": "IBM", "force_regenerate": force,
+            })
+            try:
+                self.assertTrue(started.wait(10))
+                self.agent.side_effect = None
+                self.agent.return_value = {"messages": [SimpleNamespace(content="New result")]}
+                yield
+            finally:
+                resume.set()
+            self.assertEqual(late.result().status_code, expected)
+        with self.sessions() as db:
+            self.assertEqual(db.query(PendingAnalysis).count(), 0)
+
+    def test_overlapping_regeneration(self) -> None:
+        original = self.analyze()
+        with self.paused_analysis():
+            newer = self.analyze(force=True)
+        self.assertEqual(newer["id"], original["id"])
+        self.assertEqual(self.analyze(), newer)
+        self.assertEqual(self.agent.await_count, 3)
+
+    def test_failed_newer_generation_retains_previous_report(self) -> None:
+        original = self.analyze()
+        with self.paused_analysis():
+            self.agent.side_effect = TimeoutError("fixture")
+            response = self.client.post("/api/analyze", json={"query": "IBM", "force_regenerate": True})
+            self.assertEqual(response.status_code, 500)
+        self.assertEqual(self.analyze(), original)
+        self.redis.setex.assert_called_once()
+
+    def test_concurrent_misses_without_redis(self) -> None:
+        self.redis.get.side_effect = self.redis.setex.side_effect = RedisUnavailable("fixture")
+        with self.paused_analysis(force=False):
+            newer = self.analyze()
+        reports = self.client.get("/api/reports").json()
+        self.assertEqual([report["id"] for report in reports], [newer["id"]])
+        self.assertEqual(reports[0]["report_content"], "New result")
+
+    def test_delete_and_empty_purge_cancel_pending_writes(self) -> None:
+        original = self.analyze()
+        with self.paused_analysis():
+            self.assertEqual(self.client.delete(f"/api/reports/{original['id']}").status_code, 200)
+        self.assertEqual(self.client.get("/api/reports").json(), [])
+        self.assertEqual(self.entries, {})
+        with self.paused_analysis(force=False):
+            self.assertEqual(self.client.delete("/api/user/purge").status_code, 200)
+        self.assertEqual(self.client.get("/api/reports").json(), [])
+        self.assertEqual(self.entries, {})
+
+    def test_unrelated_generations_and_hits_do_not_cancel(self) -> None:
+        original = self.analyze()
+        with self.paused_analysis(expected=200):
+            self.assertEqual(self.analyze(), original)
+            self.analyze("AMD", force=True)
+            self.owner(2, "USD")
+            self.analyze(force=True)
+            self.owner(1, "USD")
+        self.assertEqual(self.analyze()["report_content"], "Late result")
+        self.assertEqual(self.agent.await_count, 4)
+
     def test_schema_and_collection_routes(self) -> None:
         schema = self.client.get("/openapi.json").json()
+        self.assertIn("409", schema["paths"]["/api/analyze"]["post"]["responses"])
         path = schema["paths"]["/api/reports/{report_id}"]
         self.assertIn("200", path["delete"]["responses"])
         self.assertNotIn("204", path["delete"]["responses"])

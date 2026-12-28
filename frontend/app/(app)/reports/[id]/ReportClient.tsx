@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getToken } from "@/lib/auth";
+import { useWorkspaceEvents } from "@/lib/workspace-events";
+import { useUser } from "@/context/user-context";
 import { StockChart } from "@/components/stock-chart";
 import { toPng } from "html-to-image";
 import { jsPDF } from "jspdf";
@@ -36,6 +38,15 @@ export default function ReportClient() {
   const params = useParams();
   const router = useRouter();
   const reportId = params.id as string;
+  const { user } = useUser();
+  const currency = user?.user_metadata?.global_currency;
+  const [reload, setReload] = useState(0);
+  const actions = useRef<AbortController | null>(null);
+  const notify = useWorkspaceEvents((change) => {
+    if (change.kind === "purge" || (change.kind === "report" && String(change.id) === reportId)) {
+      setReload((value) => value + 1);
+    }
+  });
 
   const [loading, setLoading] = useState(true);
   const [report, setReport] = useState<ReportState | null>(null);
@@ -51,6 +62,9 @@ export default function ReportClient() {
 
   useEffect(() => {
     const controller = new AbortController();
+    actions.current = controller;
+    setChartLoading(false);
+    setRegenerating(false);
 
     const fetchReport = async () => {
       setLoading(true);
@@ -97,7 +111,7 @@ export default function ReportClient() {
 
     void fetchReport();
     return () => controller.abort();
-  }, [API_URL, reportId, router]);
+  }, [API_URL, reportId, router, currency, reload]);
 
   const copyToClipboard = async () => {
     if (!report) return;
@@ -112,10 +126,12 @@ export default function ReportClient() {
 
   const regenerateReport = async () => {
     if (!report || chartLoading || regenerating) return;
+    const signal = actions.current?.signal;
     setRegenerating(true);
 
     try {
       const token = await getToken();
+      if (signal?.aborted) return;
       if (!token) {
         router.replace("/auth/signin");
         return;
@@ -123,6 +139,7 @@ export default function ReportClient() {
 
       const res = await fetch(`${API_URL}/api/analyze`, {
         method: "POST",
+        signal,
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
@@ -130,6 +147,16 @@ export default function ReportClient() {
         body: JSON.stringify({ query: report.title, force_regenerate: true }),
       });
 
+      if (signal?.aborted) return;
+      if (res.status === 401) {
+        router.replace("/auth/signin");
+        return;
+      }
+      if (res.status === 409) {
+        alert("Analysis superseded. Refreshing the report.");
+        setReload((value) => value + 1);
+        return;
+      }
       if (res.status === 428) {
         alert(
           "API Key invalid or exhausted. Please return to the Agent page to provide a new key.",
@@ -147,6 +174,8 @@ export default function ReportClient() {
 
       if (res.ok) {
         const data = await res.json();
+        if (signal?.aborted) return;
+        notify({ kind: "report", id: data.id });
         setReport({
           title: data.company_name,
           content: data.report_content,
@@ -159,27 +188,30 @@ export default function ReportClient() {
         alert("Failed to regenerate report. Please try again.");
       }
     } catch (error) {
+      if (signal?.aborted) return;
       console.error(error);
       alert("Network error regenerating report.");
     } finally {
-      setRegenerating(false);
+      if (!signal?.aborted) setRegenerating(false);
     }
   };
 
   const handleTimeframeChange = async (tf: string) => {
     if (!report || chartLoading || regenerating || activeTimeframe === tf || !reportId) return;
+    const signal = actions.current?.signal;
     setChartLoading(true);
     setChartError(false);
 
     try {
       const token = await getToken();
+      if (signal?.aborted) return;
       if (!token) {
         router.replace("/auth/signin");
         return;
       }
       const response = await fetch(
         `${API_URL}/api/reports/${reportId}/chart?timeframe=${tf}`,
-        { headers: { Authorization: `Bearer ${token}` } },
+        { headers: { Authorization: `Bearer ${token}` }, signal },
       );
       if (response.status === 401) {
         router.replace("/auth/signin");
@@ -187,13 +219,14 @@ export default function ReportClient() {
       }
       if (!response.ok) throw new Error("Timeframe request failed");
       const chartData: ChartData = await response.json();
+      if (signal?.aborted) return;
       if (!chartData.history?.length) throw new Error("No chart data");
       setReport((current) => current ? { ...current, chartData } : current);
       setActiveTimeframe(tf);
     } catch {
-      setChartError(true);
+      if (!signal?.aborted) setChartError(true);
     } finally {
-      setChartLoading(false);
+      if (!signal?.aborted) setChartLoading(false);
     }
   };
 

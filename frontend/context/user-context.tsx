@@ -6,6 +6,7 @@ import React, {
   useEffect,
   useState,
   useCallback,
+  useRef,
 } from "react";
 import { supabase } from "@/lib/supabase";
 import { User } from "@supabase/supabase-js";
@@ -21,8 +22,10 @@ const UserContext = createContext<UserContextType | undefined>(undefined);
 
 export function UserProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const router = useRouter();
   const pathname = usePathname();
+  const revision = useRef(0);
 
   const getAvatarUrl = useCallback((u: User | null) => {
     if (!u) return "";
@@ -31,15 +34,31 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshUser = useCallback(async () => {
+    const request = ++revision.current;
+    setRefreshFailed(false);
     const {
       data: { user },
-    } = await supabase.auth.getUser();
+      error,
+    } = await supabase.auth.getUser().catch(() => ({
+      data: { user: null }, error: { status: 0 },
+    }));
+    if (request !== revision.current) return;
+    if (!user) {
+      if (error && (!error.status || error.status >= 500)) {
+        setRefreshFailed(true);
+        return;
+      }
+      setUser(null);
+      router.replace("/auth/signin");
+      return;
+    }
 
     // --- PHASE 10: STRICT OAUTH 2FA ENFORCEMENT ---
     // If a user exists, mathematically check their Authenticator Assurance Level (AAL)
     if (user && !pathname?.startsWith("/auth/")) {
       const { data: aalData, error: aalError } =
         await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+      if (request !== revision.current) return;
 
       if (!aalError && aalData) {
         // If they require AAL2 (MFA enrolled) but only have AAL1 (Basic Login/OAuth)
@@ -58,25 +77,43 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   }, [pathname, router]);
 
   useEffect(() => {
-    const initUser = async () => {
-      await refreshUser();
-    };
-    initUser();
+    void refreshUser();
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "INITIAL_SESSION") return;
+      ++revision.current;
+      clearTimeout(timer);
+      if (!session) {
+        setUser(null);
+        router.replace("/");
+        return;
+      }
+      setUser((current) => current?.id === session.user.id ? current : null);
+      // Wait for Supabase to release the auth event lock before reading the new session.
+      timer = setTimeout(() => void refreshUser(), 0);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      ++revision.current;
+      clearTimeout(timer);
+      subscription.unsubscribe();
+    };
   }, [refreshUser]);
 
   return (
     <UserContext.Provider
       value={{ user, refreshUser, avatarUrl: getAvatarUrl(user) }}
     >
-      {children}
+      {user && <React.Fragment key={user.id}>{children}</React.Fragment>}
+      {!user && refreshFailed && (
+        <div className="min-h-screen flex flex-col items-center justify-center gap-4">
+          <p>Could not load your session.</p>
+          <button className="text-emerald-400" onClick={() => void refreshUser()}>Try again</button>
+        </div>
+      )}
     </UserContext.Provider>
   );
 }

@@ -57,6 +57,7 @@ class AnalysisTests(TestCase):
         self.ticker = self.enterContext(patch.object(endpoints, "ChatGoogleGenerativeAI")).return_value.invoke
         self.ticker.return_value.content = [{"type": "text", "text": " m&m.ns "}]
         self.cache = self.enterContext(patch.object(endpoints, "CacheService"))
+        self.enterContext(patch.object(endpoints, "pending_analysis"))
         self.cache.get.return_value = None
         self.cache.get_daily_usage.return_value = 3
         self.history = self.enterContext(patch.object(endpoints, "get_stock_history", return_value=None))

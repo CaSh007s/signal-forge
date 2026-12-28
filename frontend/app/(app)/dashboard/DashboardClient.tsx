@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Search, Plus, TrendingUp, Clock, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { API_URL, getToken } from "@/lib/auth";
+import { useWorkspaceEvents } from "@/lib/workspace-events";
+import { useUser } from "@/context/user-context";
 
 interface ChartData {
   symbol: string;
@@ -41,10 +43,20 @@ export default function DashboardPage() {
   const [reload, setReload] = useState(0);
   const [deleteError, setDeleteError] = useState("");
   const [deletingIds, setDeletingIds] = useState<number[]>([]);
+  const pendingList = useRef<AbortController | null>(null);
+  const { user } = useUser();
+  const currency = user?.user_metadata?.global_currency;
+  const notify = useWorkspaceEvents((change) => {
+    if (change.kind === "key") return;
+    if (change.kind === "purge") setReports([]);
+    setReload((value) => value + 1);
+  });
 
   useEffect(() => {
     const controller = new AbortController();
+    pendingList.current = controller;
     const fetchReports = async () => {
+      setLoadError(false);
       try {
         const token = await getToken();
         if (controller.signal.aborted) return;
@@ -73,13 +85,17 @@ export default function DashboardPage() {
       } catch {
         if (!controller.signal.aborted) setLoadError(true);
       } finally {
+        if (pendingList.current === controller) pendingList.current = null;
         if (!controller.signal.aborted) setLoading(false);
       }
     };
 
     void fetchReports();
-    return () => controller.abort();
-  }, [router, reload]);
+    return () => {
+      controller.abort();
+      pendingList.current = null;
+    };
+  }, [router, reload, currency]);
 
   const handleDelete = async (e: React.MouseEvent, id: number) => {
     e.stopPropagation();
@@ -103,6 +119,12 @@ export default function DashboardPage() {
         return;
       }
       if (!response.ok) throw new Error("Delete request failed");
+      // A background refresh may have read the archive before DELETE committed.
+      if (pendingList.current) {
+        pendingList.current.abort();
+        setReload((value) => value + 1);
+      }
+      notify({ kind: "report", id });
       setReports((prev) => prev.filter((report) => report.id !== id));
     } catch {
       setDeleteError("Could not delete the report. Please try again.");

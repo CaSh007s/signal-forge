@@ -22,7 +22,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/lib/supabase";
 import { useUser } from "@/context/user-context";
-import { API_URL, getToken, signOutAndClearKey } from "@/lib/auth";
+import { API_URL, getToken, removeLegacyFlag, signOutAndClearKey } from "@/lib/auth";
+import { useWorkspaceEvents } from "@/lib/workspace-events";
 import { downloadArchive } from "@/lib/archive";
 import { User as SupabaseUser } from "@supabase/supabase-js";
 import Image from "next/image";
@@ -68,14 +69,14 @@ export default function SettingsPage() {
   });
 
   useEffect(() => {
-    if (user) {
+    if (user && !hasChanges) {
       setFormData({
         full_name: user.user_metadata?.full_name || "",
         avatar_style: user.user_metadata?.avatar_style || "shapes",
         global_currency: user.user_metadata?.global_currency || "USD",
       });
     }
-  }, [user]);
+  }, [user, hasChanges]);
 
   const handleInputChange = (field: keyof ProfileFormData, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -569,6 +570,7 @@ function SecuritySection() {
 
 function DataSection({ user }: { user: SupabaseUser }) {
   const router = useRouter();
+  const notify = useWorkspaceEvents(() => undefined);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [password, setPassword] = useState("");
   const [loadingDelete, setLoadingDelete] = useState(false);
@@ -592,7 +594,8 @@ function DataSection({ user }: { user: SupabaseUser }) {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error("Failed to purge data");
-      localStorage.removeItem("hasGeminiKey");
+      notify({ kind: "purge" });
+      removeLegacyFlag("hasGeminiKey");
       alert("Saved reports and API keys have been removed.");
     } catch (error) {
       alert((error as Error).message);

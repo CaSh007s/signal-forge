@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { API_URL, getToken } from "@/lib/auth";
 import { ByokModal } from "@/components/ByokModal";
+import { useWorkspaceEvents } from "@/lib/workspace-events";
 
 export default function AgentPage() {
   const router = useRouter();
@@ -23,50 +24,80 @@ export default function AgentPage() {
 
   const logsEndRef = useRef<HTMLDivElement>(null);
   const animationRef = useRef<NodeJS.Timeout | null>(null);
+  const actions = useRef<AbortController | null>(null);
+  const statusRequest = useRef<AbortController | null>(null);
+  const invalidKey = useRef(false);
+  const [revision, setRevision] = useState(0);
+  const notify = useWorkspaceEvents((change) => {
+    if (change.kind === "report") return;
+    invalidKey.current = false;
+    if (change.kind === "purge") setShowByok(true);
+    setRevision((value) => value + 1);
+  });
 
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
 
-  useEffect(() => () => {
-    if (animationRef.current) clearTimeout(animationRef.current);
+  useEffect(() => {
+    const controller = new AbortController();
+    actions.current = controller;
+    return () => {
+      controller.abort();
+      if (animationRef.current) clearTimeout(animationRef.current);
+    };
   }, []);
 
-  // Check BYOK Status on Mount
   useEffect(() => {
+    if (revision === 0 && new URLSearchParams(window.location.search).get("byok") === "required") {
+      invalidKey.current = true;
+      setShowByok(true);
+      setHasCheckedByok(true);
+    }
     const checkByokStatus = async () => {
-      if (new URLSearchParams(window.location.search).get("byok") === "required") {
-        setShowByok(true);
-        setHasCheckedByok(true);
-        return;
-      }
+      if (invalidKey.current || byokLoading) return;
+      statusRequest.current?.abort();
+      const controller = new AbortController();
+      statusRequest.current = controller;
+      const { signal } = controller;
 
       try {
         const token = await getToken();
+        if (signal.aborted) return;
         if (!token) {
           router.replace("/auth/signin");
           return;
         }
         const res = await fetch(`${API_URL}/api/user/gemini-key/status`, {
           headers: { Authorization: `Bearer ${token}` },
+          signal,
         });
+        if (signal.aborted) return;
+        if (res.status === 401) {
+          router.replace("/auth/signin");
+          return;
+        }
         if (res.ok) {
           const data = await res.json();
-          if (!data.hasKey) {
-            setShowByok(true);
-          }
+          if (!signal.aborted) setShowByok(!data.hasKey);
         }
       } catch (err) {
-        console.error("BYOK check failed", err);
+        if (!signal.aborted) console.error("BYOK check failed", err);
       } finally {
-        setHasCheckedByok(true);
+        if (!signal.aborted) setHasCheckedByok(true);
       }
     };
     void checkByokStatus();
-  }, [router]);
+    window.addEventListener("focus", checkByokStatus);
+    return () => {
+      statusRequest.current?.abort();
+      window.removeEventListener("focus", checkByokStatus);
+    };
+  }, [router, revision, byokLoading]);
 
   const startResearch = async () => {
-    if (!input.trim()) return;
+    if (!input.trim() || loading) return;
+    const signal = actions.current?.signal;
     setLoading(true);
 
     const initialSteps = [
@@ -125,6 +156,7 @@ export default function AgentPage() {
 
     try {
       const token = await getToken();
+      if (signal?.aborted) return;
       if (!token) {
         if (animationRef.current) clearTimeout(animationRef.current);
         setLoading(false);
@@ -134,6 +166,7 @@ export default function AgentPage() {
 
       const res = await fetch(`${API_URL}/api/analyze`, {
         method: "POST",
+        signal,
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
@@ -141,6 +174,7 @@ export default function AgentPage() {
         body: JSON.stringify({ query: input }),
       });
 
+      if (signal?.aborted) return;
       if (animationRef.current) clearTimeout(animationRef.current);
 
       if (res.status === 401) {
@@ -150,6 +184,8 @@ export default function AgentPage() {
       }
 
       if (res.status === 428) {
+        statusRequest.current?.abort();
+        invalidKey.current = true;
         setShowByok(true);
         setLogs((prev) => [
           ...prev,
@@ -174,7 +210,7 @@ export default function AgentPage() {
         return;
       }
 
-      if (res.status === 400) {
+      if (res.status === 400 || res.status === 409) {
         const errorData = await res.json();
         setLogs((prev) => {
           const next = [...prev];
@@ -193,6 +229,8 @@ export default function AgentPage() {
 
       if (res.ok) {
         const data = await res.json();
+        if (signal?.aborted) return;
+        notify({ kind: "report", id: data.id });
         setLogs((prev) => {
           const next = prev.map((l) =>
             l.status === "active" || l.status === "pending"
@@ -222,6 +260,7 @@ export default function AgentPage() {
         setLoading(false);
       }
     } catch {
+      if (signal?.aborted) return;
       if (animationRef.current) clearTimeout(animationRef.current);
       setLogs((prev) => [
         ...prev.map((l) =>
@@ -234,22 +273,29 @@ export default function AgentPage() {
   };
 
   const handleByokSubmit = async (key: string) => {
+    const signal = actions.current?.signal;
     setByokLoading(true);
     try {
       const token = await getToken();
+      if (signal?.aborted) return;
       if (!token) {
         router.replace("/auth/signin");
         return;
       }
       const res = await fetch(`${API_URL}/api/user/gemini-key`, {
         method: "POST",
+        signal,
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ api_key: key }),
       });
+      if (signal?.aborted) return;
       if (res.ok) {
+        notify({ kind: "key" });
+        invalidKey.current = false;
+        setRevision((value) => value + 1);
         if (new URLSearchParams(window.location.search).get("byok") === "required") {
           router.replace("/agent");
         }
@@ -258,6 +304,7 @@ export default function AgentPage() {
         alert("Failed to save key. Please try again.");
       }
     } catch (error) {
+      if (signal?.aborted) return;
       console.error(error);
       alert("Network error saving key.");
     } finally {
@@ -366,11 +413,11 @@ export default function AgentPage() {
         </div>
       )}
 
-      <ByokModal
+      {showByok && <ByokModal
         isOpen={showByok}
         loading={byokLoading}
         onSubmit={handleByokSubmit}
-      />
+      />}
     </div>
   );
 }

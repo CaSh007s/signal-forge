@@ -10,6 +10,7 @@ from app.agent.graph import app as agent_app
 from app.services.finance import get_stock_history
 from app.services.analysis import parse_report, response_text
 from app.services.cache import CacheService, report_cache_key
+from app.services import pending_analysis
 from app import schemas, models
 from app.db import get_db
 from app.auth_utils import get_current_user
@@ -98,17 +99,23 @@ def resolve_ticker(query: str, api_key: str) -> str:
 
 # --- Endpoints ---
 
-@router.post("/analyze", response_model=AnalysisResponse)
+@router.post("/analyze", response_model=AnalysisResponse, responses={
+    409: {"description": "Analysis superseded by a newer generation, deletion or purge"},
+})
 async def analyze_company(
     request: QueryRequest, 
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user)
 ):
+    owner_id = current_user.id
+    request_id = None
     try:
         query = request.query.strip()
         if not query:
             raise HTTPException(status_code=400, detail="Enter a company name or ticker.")
 
+        global_curr = getattr(current_user, "global_currency", "USD")
+        request_id = pending_analysis.start(db, owner_id)
         api_key = resolve_gemini_key(current_user)
         if not api_key:
             raise HTTPException(status_code=428, detail="Bring Your Own Key (BYOK) required.")
@@ -119,13 +126,12 @@ async def analyze_company(
         if query_key == "INVALID":
             raise HTTPException(status_code=400, detail="Could not identify a publicly traded company from that query.")
             
-        owner_id = current_user.id
-        global_curr = getattr(current_user, "global_currency", "USD")
         if not request.force_regenerate:
             cached = cached_analysis(db, owner_id, query_key, global_curr)
             if cached:
                 return cached
 
+        pending_analysis.claim(db, owner_id, request_id, query_key)
         initial_state = {
             "messages": [("user", f"Analyze this company/ticker: {query_key}")], 
             "api_key": api_key,
@@ -148,6 +154,8 @@ async def analyze_company(
             print(f"Chart fetch error: {e}")
             chart_data = None
 
+        pending = pending_analysis.check_current(db, owner_id, request_id, query_key)
+        db.delete(pending)
         db_report = saved_analysis(db, owner_id, query_key)
         if db_report:
             db_report.report_content = report_text
@@ -159,7 +167,7 @@ async def analyze_company(
                 report_content=report_text,
                 chart_data=chart_data,
                 sentiment_score=sentiment_score,
-                owner_id=current_user.id
+                owner_id=owner_id
             )
             db.add(db_report)
             
@@ -173,6 +181,7 @@ async def analyze_company(
         )
         marker = analysis_marker(response, global_curr)
         db.commit()
+        request_id = None
         CacheService.set(report_cache_key(owner_id, query_key), marker, expire_seconds=43200)
         return response
 
@@ -182,6 +191,9 @@ async def analyze_company(
         db.rollback()
         logger.error("Analysis failed (%s)", type(error).__name__)
         raise HTTPException(status_code=500, detail="Analysis failed. Please try again.") from None
+    finally:
+        if request_id is not None:
+            pending_analysis.discard(db, owner_id, request_id)
 
 
 @router.get("/reports", response_model=List[schemas.ReportResponse])
@@ -203,11 +215,13 @@ def delete_report(
     current_user: models.User = Depends(get_current_user)
 ):
     """Delete a specific report."""
+    pending_analysis.lock_owner(db, current_user.id)
     report = db.query(models.Report).filter(models.Report.id == report_id, models.Report.owner_id == current_user.id).first()
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     
     cache_key = report_cache_key(current_user.id, report.company_name)
+    pending_analysis.invalidate(db, current_user.id, report.company_name)
     db.delete(report)
     db.commit()
     CacheService.delete(cache_key)

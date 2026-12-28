@@ -7,6 +7,14 @@ export const getToken = async () => {
   return data.session?.access_token || null;
 };
 
+export function removeLegacyFlag(name: "hasGeminiKey" | "token"): void {
+  try {
+    localStorage.removeItem(name);
+  } catch {
+    console.warn("Legacy browser storage unavailable.");
+  }
+}
+
 export async function signOutAndClearKey(): Promise<void> {
   let removed = false;
   try {
@@ -26,7 +34,8 @@ export async function signOutAndClearKey(): Promise<void> {
   // A key-service outage must never prevent a user from signing out.
   const { error } = await supabase.auth.signOut();
   if (error) throw error;
-  localStorage.removeItem("hasGeminiKey");
+  removeLegacyFlag("hasGeminiKey");
+  removeLegacyFlag("token");
   if (!removed) {
     alert("Signed out, but key removal could not be confirmed. Sign in and retry logout to remove the key.");
   }

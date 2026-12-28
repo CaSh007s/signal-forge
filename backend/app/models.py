@@ -12,6 +12,15 @@ class User(Base):
     
     reports = relationship("Report", back_populates="owner")
 
+class PendingAnalysis(Base):
+    __tablename__ = "pending_analyses"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    excluded_tickers = Column(JSON, default=list, nullable=False)
+    started_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+
 class Report(Base):
     __tablename__ = "reports"
 

@@ -24,16 +24,33 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
       setCanPin(media.matches);
       setHovered(false);
     };
-    setPinPreference(localStorage.getItem("sidebar-pinned") === "true");
+    const syncPreference = (event: StorageEvent) => {
+      if (event.key === "sidebar-pinned" || event.key === null) {
+        setPinPreference(event.newValue === "true");
+      }
+    };
+    try {
+      setPinPreference(localStorage.getItem("sidebar-pinned") === "true");
+    } catch {
+      console.warn("Sidebar preference unavailable.");
+    }
     syncViewport();
+    window.addEventListener("storage", syncPreference);
     media.addEventListener("change", syncViewport);
-    return () => media.removeEventListener("change", syncViewport);
+    return () => {
+      window.removeEventListener("storage", syncPreference);
+      media.removeEventListener("change", syncViewport);
+    };
   }, []);
 
   const togglePin = () => {
     const next = !pinPreference;
     setPinPreference(next);
-    localStorage.setItem("sidebar-pinned", String(next));
+    try {
+      localStorage.setItem("sidebar-pinned", String(next));
+    } catch {
+      console.warn("Sidebar preference applies to this tab only.");
+    }
   };
 
   const isPinned = canPin && pinPreference;

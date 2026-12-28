@@ -2,7 +2,7 @@
 
 ## Checkpoint
 
-Session 7 · **Phase 6 complete**. Awaiting explicit Phase 7 approval. Incoming working tree was clean at `fb9a4f3ec276091bf8e2ce4324125cc3c34c10ca`. Phase 6 changes remain local.
+Session 8 · **Phase 7 complete**. Await explicit Phase 8 approval before SF-002. Incoming tree clean at `00ac1ff70c20b4a4e62c2fe06471e04eed2362f3`. Compared with `fb9a4f3`, Phase 6 changes are committed. Phase 7 changes remain local.
 
 Baseline: `main` at `038859379a4b3d7c3945197a05199e394b0c3fa7` (same as local `origin/main`). Initial `git status --short --branch --untracked-files=all` showed only untracked `.vscode/settings.json`. No tracked diff. No earlier tracker or session to reconcile.
 
@@ -122,6 +122,16 @@ Implemented owner-specific freshness markers, post-commit invalidation, optional
 | SF-025 | Medium | Verified | A saved 280px sidebar offset was applied to narrow viewports by both the layout and navbar. Desktop pinning now depends on width and hover support. Verified desktop pin persistence, compact navigation open/close and content bounds at 1440px, 720px and 320px. |
 | SF-026 | Medium | Verified | Agent errors disappeared with the progress view, report failures looked like missing data, and failed OAuth initiation left the button busy. Brave verified persistent agent 429 feedback, a distinct HTTP 500 report error, archive list retry, and recoverable Google initiation failure. |
 
+### Phase 7 evidence
+
+| ID | Severity | Status | Finding and change |
+| --- | --- | --- | --- |
+| SF-027 | High | Verified | `backend/app/api/endpoints.py` looked up the destination only after the agent finished. A second regeneration, DELETE or purge completed first. All three late responses returned 200 and republished "Late result" even after purging an empty archive. Approved latest generation precedence and HTTP 409. Short SQL transactions now reject all three late writes with 409, including during Redis outages. Overlapping unrelated owners and tickers still succeed. |
+| SF-028 | High | Verified | Two Brave tabs switched from alpha to beta. The dashboard kept alpha's card, and the agent stayed mounted on sign-out. `frontend/context/user-context.tsx` now invalidates old refreshes and resets account views by identity. Browser checks passed for account switch, a delayed refresh, sign-out and late agent navigation. |
+| SF-029 | Medium | Verified | Saving a key in one tab left the second agent locked. Key status and archive views fetched only on mount, and the modal retained its input while hidden. Same-owner tabs now receive invalidations and re-read the server. Brave passed key save, new report, deletion, purge, currency refresh and 409 feedback in agent and report views. |
+| SF-030 | Low | Verified | A second tab changed sidebar-pinned to true but the desktop pin did not update. Storage events now sync the pin. Brave passed pin propagation, loading, logout and purge with storage exceptions injected for the pin and legacy flags. |
+| SF-031 | Medium | Verified | During SF-029 verification a delayed background archive response restored a card after successful DELETE. `DashboardClient.tsx` now aborts and retries an overlapping list request after successful deletion. Brave replayed a delayed currency refresh and the card stayed deleted. |
+
 ## Roadmap and dependencies
 
 - [x] **0 — Baseline.** Map code and flows, capture evidence and limitations, establish this checkpoint.
@@ -131,7 +141,7 @@ Implemented owner-specific freshness markers, post-commit invalidation, optional
 - [x] **4 — Business logic.** Verified analysis validation and error mapping, report parsing and regeneration, BYOK policy, currency fallback and the settings archive using isolated checks.
 - [x] **5 — API and data integrity.** Verified report ownership, persistence, rollback, read-only chart conversion, cache invalidation, collection routes and approved schema corrections.
 - [x] **6 — UI reliability.** Fixed archive request states, OAuth errors, agent error visibility, chart timeframe recovery and narrow or short viewport clipping. Verified in headless Brave with synthetic fixtures.
-- [ ] **7 — State and persistence.** Check session transitions, local flags, preferences, concurrent requests, counters, TTLs and invalidation after regeneration/deletion/purge. Recheck SF-001/004/009. Offline-first sync is **Not Applicable** because no offline queue or service worker was identified. Network failure recovery remains in scope.
+- [x] **7 — State and persistence.** Verified SF-027–031, revisited SF-001/004/009/022 and checked session transitions, preferences, local flags, conflicts, counters and cache marker lifetimes. Offline-first sync is **Not Applicable** because there is no offline queue or service worker. Preserve network error recovery.
 - [ ] **8 — Security and privacy.** Review auth boundaries, MFA, owner checks, key handling, metadata exports, logging, CORS and retained artifacts. Recheck SF-001/002/005/011 using synthetic data. Do not expose real secrets.
 - [ ] **9 — Performance and resource use.** Examine synchronous work in async analysis, repeated report conversions/commits, provider calls, Redis lifecycle, subscriptions, timers and chart/PDF memory. Measure before optimizing.
 - [ ] **10 — Regression and readiness.** Reconcile all IDs and residual risks. With approval and isolated fixtures, run applicable full suites, build and browser flows. Record evidence and missing coverage. Lint remains subject to the standing restriction. No deployment implied.
@@ -264,3 +274,34 @@ Wait for explicit Phase 6 approval. Read the tracker, inspect Git status and com
 ### Next session
 
 Wait for explicit Phase 7 approval. Read the tracker, inspect Git status and compare HEAD with `fb9a4f3`. Start with concurrent analysis/regeneration and cache invalidation from SF-001 and SF-022. Check overlapping requests, session changes, key status across tabs and stale responses with isolated fixtures. Keep general performance optimization and hosted checks in their planned phases.
+
+## Session 8 handoff
+
+### Concurrent analysis
+
+- SF-027 extends SF-001/022. Added `backend/app/services/pending_analysis.py` and `PendingAnalysis` in `backend/app/models.py`. The existing startup create_all creates one new table, `pending_analyses`. It stores request order, owner, start and excluded tickers, never prompts, reports or keys. SQL coordinates workers even without Redis. Owner locks cover short changes only, never provider calls. Purge removes pending rows, deletion and newer generation exclude the affected ticker on older requests. Cleanup runs on completion and failure. A subsequent request from the owner reclaims rows over a day old.
+- Updated `backend/app/api/{endpoints,user_keys}.py` for generation, OpenAPI 409, deletion and purge. Cache hits do not supersede active generation. Kept the 43,200 second marker and SQL validation. No daily counter applies under the approved SF-009 rules. `backend/test_analysis.py` isolates SQL coordination in mock-only cases. `backend/test_reports.py` exercises actual coordination, final commit failure, marker reuse, conflicts and unrelated requests.
+- From backend, `uv run --project /tmp/signal-forge-phase3.Vg83uw/backend --no-sync --offline --cache-dir /tmp/signal-forge-phase3.Vg83uw/uv-cache python -B -m unittest -v test_reports test_analysis.AnalysisTests` passed 14 tests using in-memory SQLite and fake providers/Redis. Existing LangChain and Pydantic warnings remain. Phase 10 must check PostgreSQL row locks and table creation permissions, concurrent workers, Redis and production settings before rollout. Redis writes remain after SQL commit. An out-of-order marker can cause a miss, and cannot supply report content.
+- After expanding the race tests, ran the same uv command with `-m unittest -v test_reports.ReportTests`. All 11 report tests passed, including simultaneous cache misses with Redis unavailable, a newer failed regeneration, empty purge, successful delete, independent requests and a cache hit during regeneration. The seven AnalysisTests had already passed with the same implementation. TTL validation asserts the setex argument, without waiting 12 hours.
+
+### Browser state and verification
+
+- `frontend/context/user-context.tsx` gates protected views on the active identity, rejects stale user/MFA responses and handles session refresh failures. `frontend/context/sidebar-context.tsx` syncs the pin between tabs while keeping the compact viewport override. Motion and density remain in memory because there are no active setter consumers.
+- Added `frontend/lib/workspace-events.ts`. BroadcastChannel carries owner-scoped invalidations, never keys, tokens or report content. In `frontend/app/(app)/`, updated `agent/AgentClient.tsx` for key rechecks, modal input reset and canceled navigation, `reports/[id]/ReportClient.tsx` for action cancellation and 409 recovery, `dashboard/DashboardClient.tsx` for archive invalidation and SF-031, and `settings/page.tsx` for purge notifications and preserving unsaved edits. `frontend/lib/auth.ts` and `frontend/components/layout/app-navbar.tsx` isolate legacy flag removal from logout success.
+- Copied current frontend sources including untracked TS into the isolated Session 4 tree. `pnpm --dir /tmp/signal-forge-phase3.Vg83uw/frontend exec tsc --noEmit --incremental false --pretty false` passed with the real source before browser fixtures and after the final dashboard change.
+- Ran isolated Next dev on 127.0.0.1:3696 with temporary Supabase/session and font fixtures. `pnpm --dir /tmp/signal-forge-phase3.Vg83uw/browser-check exec node phase7.cjs` passed in headless Brave after correcting the fixture to put both tabs on the same account. Checked delayed user refresh, account change, sign-out, key save/purge, pin sync, 409 feedback and navigating away before analysis completed. With the same prefix, `archive7.cjs` passed creation, deletion, purge, currency reload, report conflict and denied storage checks. `delayed7.cjs baseline` reproduced a restored card, then `delayed7.cjs` passed after SF-031. Temporary server stopped.
+- Browser fixtures use synthetic records and intercepted API calls. Live auth/MFA, background tab suspension, PostgreSQL and real Redis remain regression checks. Browsers without BroadcastChannel refresh archive content on the next load. Key status also refreshes on focus. Review new table visibility and permissions in Phase 8, and the additional short transactions in Phase 9. No files deleted, cache flushes, live operations, dependency changes, builds, commits or deployments. `git diff --check` passed.
+
+### Next session
+
+Wait for explicit Phase 8 approval. Read this tracker, inspect the tree including the two new Phase 7 source files and compare HEAD against `00ac1ff`. Start with SF-002 in `backend/app/main.py::lifespan`. Capture startup success and failure logs with synthetic Redis connection details, verify the exposure and remove sensitive output. Continue the Phase 8 roadmap including SF-011 without opening retained binary data. Stop for approval before Phase 9.
+
+## Render startup repair
+
+| ID | Severity | Status | Finding and fix |
+| --- | --- | --- | --- |
+| SF-032 | High | Verified | Render crashed before binding its port because SQLAlchemy selected Psycopg 3, which was missing from the hosting environment. Reproduced with SQLAlchemy 2.1.10 and synthetic plain and explicit Psycopg 3 PostgreSQL URLs. `backend/app/db.py` now selects the packaged Psycopg 2 driver for both URL forms and preserves connection parameters through SQLAlchemy's URL object. Local verification covered all three PostgreSQL schemes and SQLite. |
+
+The current Render service uses Uvicorn and the existing deployment dependency manifest already includes `psycopg2-binary`. No deployment settings, environment values, dependencies or Phase 7 changes were modified. Render's actual database connection and lifespan remain deployment checks.
+
+From `backend/`, ran a synthetic startup probe with `uv run --project /tmp/signal-forge-phase3.Vg83uw/backend --no-sync --offline --cache-dir /tmp/signal-forge-phase3.Vg83uw/uv-cache python -B`. In separate processes for `postgresql`, `postgresql+psycopg`, `postgresql+psycopg2` and `sqlite`, Uvicorn loaded `app.main:app` and an in-process request to `/health` returned 200. The probe checked the database URL fields, percent-encoded credentials and SSL options, and ran `SELECT 1` on in-memory SQLite. External connections were blocked and lifespan was skipped. `git diff --check` passed.

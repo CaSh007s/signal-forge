@@ -34,7 +34,6 @@ export function AppNavbar() {
   const handleLogout = async () => {
     try {
       await signOutAndClearKey();
-      localStorage.removeItem("token");
       router.push("/");
     } catch {
       alert("Sign out failed. Please try again.");
