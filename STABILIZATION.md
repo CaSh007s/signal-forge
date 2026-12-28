@@ -2,7 +2,7 @@
 
 ## Checkpoint
 
-Session 3 · **Phase 2 complete**. Awaiting explicit Phase 3 approval. The clean incoming working tree was at `90171ffa0a18fea9fba4ce950f4c36d8eca9a093`. That commit contains the Phase 1 changes, tracker and previously untracked editor settings. The Phase 2 working changes are limited to this tracker and the manual agent script.
+Session 4 · **Phase 3 complete**. Awaiting explicit Phase 4 approval. The clean incoming working tree was at `e7be5570bde63073a55452d94d33c7fc02ccb0a2`. Phase 3 updated the dependency documentation, added environment templates and established a temporary verification setup.
 
 Baseline: `main` at `038859379a4b3d7c3945197a05199e394b0c3fa7` (same as local `origin/main`). Initial `git status --short --branch --untracked-files=all` showed only untracked `.vscode/settings.json`. No tracked diff. No earlier tracker or session to reconcile.
 
@@ -72,16 +72,17 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 | SF-004 | Medium | Confirmed | `frontend/app/(app)/dashboard/DashboardClient.tsx::handleDelete` removes a row before checking the token, ignores HTTP status and never restores it on failure. UI and persisted archive can diverge. | Phases 6/7. Reconcile failed deletions. Check missing token, network failure, non-2xx and success using mocks. |
 | SF-005 | Medium | Confirmed | `frontend/app/(app)/settings/page.tsx::handleExport` always writes an empty-archive message and includes all user metadata. No reports are fetched. `services/supabase_client.py` stores encrypted key material in that metadata. | Phases 4/8. Confirm intended export fields before editing. Check empty and populated archives and exclusion of private metadata using fixtures. |
 | SF-006 | Medium | Verified | `backend/test_agent.py` imported the missing `app_graph` symbol, sent obsolete company/ticker fields and expected a report field. The script now uses the actual graph export, a typed message state and the final message from streamed agent updates. | Phase 2. Offline fake-graph verification passed. Live LangGraph/provider execution remains pending. |
-| SF-007 | Low | Confirmed | `README.md` badge and stack table describe Next.js 14 while `frontend/package.json` declares ^16.1.6. | Phase 3. Align documentation to the confirmed supported version if approved. No dependency change implied. |
+| SF-007 | Low | Verified | `README.md` described Next.js 14 while `frontend/package.json` declares ^16.1.6. Updated the badge and stack table to Next.js 16. | Temporary pnpm resolution reported Next.js 16.5.3. The checked-in frontend version range is unchanged. |
 
 ### Pending decisions and blockers
 
 | ID | Status | Scope and next evidence |
 | --- | --- | --- |
 | SF-009 | Pending | Phases 4/7. README describes BYOK bypassing daily limits. `analyze_company` exempts admin emails and checks three daily generations for other users on cache misses. `AgentClient.tsx` also attempts key deletion on unload. Clarify quota rules and intended key lifetime before changing either. |
-| SF-010 | Blocked | Phase 3. Establish an approved pnpm/uv environment for repeatable checks. TypeScript and Next executables unavailable. The backend tracks a requirements manifest but lacks a uv project manifest. Do not migrate packaging or install tools during baseline work. |
+| SF-010 | Verified | Phase 3. Frontend type-check, backend app import and API schema generation passed in disposable pnpm and uv projects. Setup and versions are below. These checks use freshly resolved compatible versions. The exact hosted packages, build and runtime services were not verified. |
 | SF-011 | Pending | Phase 8. Phase 1 found no current checked-in text references to `backend/sql_app.db` or `dump.rdb`. Their Git addition history points to early auth and autosave work. Contents, ownership, retention and deployed use remain unknown. Both files were retained without opening them. |
 | SF-015 | Confirmed | Low · Phase 6. The OAuth callback redirects failed exchanges to `/auth/signin?error=auth_code_error`, but the sign-in page only reads `mfa_required` and never displays the callback error. Keep the route and defer the user-facing message to the UI error-state review. |
+| SF-016 | Confirmed | Low · Phase 4 or 9. The backend import emitted a LangChain deprecation warning for `TavilySearchResults` in `backend/app/agent/tools.py`. It still imports in the isolated environment. Characterize search input and results before changing integrations. |
 
 ### Phase 1 removals
 
@@ -97,7 +98,7 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 - [x] **0 — Baseline.** Map code and flows, capture evidence and limitations, establish this checkpoint.
 - [x] **1 — Dead code and legacy files.** Removed disconnected research and auth code plus orphaned assets. Retained the manual agent script for Phase 2 and deferred data retention to Phase 8.
 - [x] **2 — References and routing.** Checked local navigation, callback, dynamic report routes, API paths and aliases. Repaired SF-006. Characterized SF-003 and deferred the public schema decision. Logged SF-015 for Phase 6.
-- [ ] **3 — Dependencies and configuration.** Address SF-010 and SF-007. Map root/frontend declarations, Python packaging, environment names, provider requirements, origins and deployment assumptions. Restore safe verification prerequisites before runtime changes.
+- [x] **3 — Dependencies and configuration.** Resolved SF-007 and restored isolated checks for SF-010. Mapped dependency manifests and configuration variables, added blank templates, and preserved existing deployment manifests.
 - [ ] **4 — Business logic.** Check query validation, ticker resolution, model response parsing, sentiment, regeneration, BYOK/limits, currency, export and error handling. Resolve SF-005/009 product questions first.
 - [ ] **5 — API and data integrity.** Compare mounted contracts with callers, ownership, report persistence, transactions and read-time conversion writes. Establish isolated checks for SF-001/003 before cache changes.
 - [ ] **6 — UI reliability.** Cover authentication, agent, archive, charts, settings, export, loading/error states and SF-004. Exercise desktop, mobile, short and zoomed viewports while preserving the design.
@@ -144,3 +145,32 @@ Source-based inference follows [Starlette route priority](https://starlette.dev/
 ### Next session
 
 Wait for explicit Phase 3 approval. Then compare HEAD and the working tree against the Session 3 checkpoint and start SF-010. Inspect the tracked root/frontend dependency manifests and backend packaging metadata, identify the minimal pnpm/uv setup for reproducible checks, and document configuration names without opening environment or lock files. Keep SF-003 queued for Phase 5 and SF-015 for Phase 6. Phase 3 ends at its next checkpoint or phase boundary.
+
+## Session 4 handoff
+
+### Configuration and packaging
+
+- The root JS manifest declares four libraries also declared by `frontend/package.json` and has no scripts. The app runs from `frontend/`. The tracked frontend lock belongs to the existing package setup. Python 3.11.12 is pinned at the root and the backend has an existing deployment dependency manifest, including `fastapi-limiter==0.1.6` and `yfinance>=1.2.0`. No tracked uv project was present. Package manifests, locks, framework configuration and deployment settings were retained. The temporary toolchains below avoid changing how the hosts install dependencies.
+- Added `frontend/.env.example` for Supabase URL/browser key and API base. Updated `frontend/.gitignore` to allow only that example among the previously ignored frontend environment variants. The existing API URL fallback is loopback on port 8000. OAuth builds a callback from the browser origin. Backend CORS uses a source-defined localhost port 3000 origin and a deployed frontend origin. Actual hosting dashboards, CORS behavior and provider redirect allowlists were outside this local check.
+- Added `backend/.env.example` with database, Redis, Supabase, BYOK encryption, Tavily, optional Gemini/admin fallback, password token and Alpaca settings. Redis defaults to local Redis. Tavily gets its key through the integration rather than an explicit application environment lookup. Supabase service credentials, encryption material and provider keys belong on the backend. Startup creates tables, so use an isolated database for smoke tests. No real environment files were opened and the examples contain no active values.
+- Updated `README.md` for SF-007. No application logic was modified. The only other changed file was this tracker.
+
+### Repeating the isolated checks
+
+1. Create a temporary directory under `/tmp`. Copy `frontend/package.json` and tracked frontend TS/TSX/MJS/CSS sources plus `tsconfig.json` to its `frontend/` subdirectory. Copy tracked Python sources into its `backend/` subdirectory. Copy no locks, environment files or data. The Phase 3 check selected tracked paths with `git ls-files -z` and archived only those sources.
+2. For the frontend run `pnpm --dir <temp>/frontend install --ignore-scripts --lockfile=false --store-dir <temp>/pnpm-store --config.fetch-retries=0`. Then run `pnpm --dir <temp>/frontend exec next --version` and `pnpm --dir <temp>/frontend exec tsc --noEmit --incremental false --pretty false`. Version and type-check exited 0 with Node 26.10.0, pnpm 10.33.0, Next 16.5.3 and TypeScript 5.9.3. No build or generated Next route types were used.
+3. Initialize the temporary backend using `uv --cache-dir <temp>/uv-cache init --bare --name signal-forge-check --python 3.11 --no-pin-python <temp>/backend` before copying Python sources. Run `uv add --directory <temp>/backend --no-python-downloads --cache-dir <temp>/uv-cache` with the dependency arguments below. Phase 3 used uv 0.12.23 and CPython 3.11.14. Registry and sandbox cache access initially failed. Both installs succeeded with authorized access and a dedicated temporary cache/store.
+
+```text
+fastapi 'fastapi-limiter==0.1.6' 'yfinance>=1.2.0' uvicorn redis sqlalchemy
+psycopg2-binary pydantic python-dotenv python-multipart passlib bcrypt cryptography
+pyjwt python-jose supabase requests langchain-community langchain-core
+langchain-google-genai langgraph tavily-python ddgs duckduckgo-search
+```
+
+4. Use `uv run --directory <temp>/backend --no-sync --offline --cache-dir <temp>/uv-cache python -B -` for targeted fixture checks. For the import check, patch the process environment to only fixture values (`DATABASE_URL=sqlite:///:memory:`, loopback `REDIS_URL`, dummy `TAVILY_API_KEY`, `PYTHON_DOTENV_DISABLED=1`) and patch `socket.socket.connect` to raise `OSError`. Import `app.main.app` and call `app.openapi()` without starting its lifespan. Import and schema generation exited 0 with FastAPI 0.169.1, Starlette 1.11.2 and LangGraph 1.3.6. The backend reported Redis unavailable under isolation. SF-003 reproduced in the schema with duplicate-operation warning and DELETE responses `204` and `422`. Request dispatch is still a Phase 5 check. A separate synthetic password hash/verify round trip exited 0 with passlib 1.9.6 and bcrypt 5.1.0.
+5. A uv source check found all 12 explicit backend environment names and all three frontend names in the examples. It caught an incorrect commented token expiry during drafting. Corrected it to 1440 minutes and reran successfully. `git check-ignore -q frontend/.env.local` and `git check-ignore -q backend/.env` confirmed both real filenames remain ignored. `git diff --check` passed.
+
+### Next session
+
+Wait for explicit Phase 4 approval. Run the resume checks and start with analysis request validation and error mapping in `backend/app/api/endpoints.py`. Map current branches for blank and invalid queries, ticker resolution failures and model output parsing, then use synthetic clients/providers to reproduce failures without exercising live services. Confirm intended quota, key lifetime and JSON export behavior before changing SF-005 or SF-009. Keep SF-003 queued for Phase 5, SF-015 for Phase 6 and the untested deployment/build checks for Phase 10.

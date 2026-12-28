@@ -14,7 +14,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/Next.js-14-black?style=flat-square&logo=next.js" alt="Next.js" />
+    <img src="https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js" alt="Next.js" />
     <img src="https://img.shields.io/badge/FastAPI-Python-009688?style=flat-square&logo=fastapi" alt="FastAPI" />
     <img src="https://img.shields.io/badge/AI-Gemini%202.5-4E8BF5?style=flat-square&logo=google" alt="Gemini" />
     <img src="https://img.shields.io/badge/Orchestration-LangGraph-FF4B4B?style=flat-square&logo=langchain" alt="LangGraph" />
@@ -113,7 +113,7 @@
     <td align="center"><strong>Data & Infra</strong></td>
   </tr>
   <tr>
-    <td>Next.js 14 (App Router)</td>
+    <td>Next.js 16 (App Router)</td>
     <td>Python 3.11 (FastAPI)</td>
     <td>Supabase (PostgreSQL)</td>
   </tr>
