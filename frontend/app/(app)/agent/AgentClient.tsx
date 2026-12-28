@@ -28,6 +28,10 @@ export default function AgentPage() {
     logsEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
 
+  useEffect(() => () => {
+    if (animationRef.current) clearTimeout(animationRef.current);
+  }, []);
+
   // Check BYOK Status on Mount
   useEffect(() => {
     const checkByokStatus = async () => {
@@ -39,7 +43,10 @@ export default function AgentPage() {
 
       try {
         const token = await getToken();
-        if (!token) return;
+        if (!token) {
+          router.replace("/auth/signin");
+          return;
+        }
         const res = await fetch(`${API_URL}/api/user/gemini-key/status`, {
           headers: { Authorization: `Bearer ${token}` },
         });
@@ -55,8 +62,8 @@ export default function AgentPage() {
         setHasCheckedByok(true);
       }
     };
-    checkByokStatus();
-  }, []);
+    void checkByokStatus();
+  }, [router]);
 
   const startResearch = async () => {
     if (!input.trim()) return;
@@ -101,13 +108,13 @@ export default function AgentPage() {
     const progressLogs = () => {
       if (currentStepIndex >= initialSteps.length - 1) return;
 
-      setLogs((prev) => {
-        const next = [...prev];
-        if (next[currentStepIndex]) next[currentStepIndex].status = "done";
-        currentStepIndex++;
-        if (next[currentStepIndex]) next[currentStepIndex].status = "active";
-        return next;
-      });
+      const previousStep = currentStepIndex++;
+      const activeStep = currentStepIndex;
+      setLogs((prev) => prev.map((log, index) => {
+        if (index === previousStep) return { ...log, status: "done" };
+        if (index === activeStep) return { ...log, status: "active" };
+        return log;
+      }));
 
       // Randomize the delay to make it feel like real asynchronous work
       const nextDelay = Math.floor(Math.random() * 1500) + 800;
@@ -118,7 +125,12 @@ export default function AgentPage() {
 
     try {
       const token = await getToken();
-      if (!token) throw new Error("Authentication failed");
+      if (!token) {
+        if (animationRef.current) clearTimeout(animationRef.current);
+        setLoading(false);
+        router.replace("/auth/signin");
+        return;
+      }
 
       const res = await fetch(`${API_URL}/api/analyze`, {
         method: "POST",
@@ -130,6 +142,12 @@ export default function AgentPage() {
       });
 
       if (animationRef.current) clearTimeout(animationRef.current);
+
+      if (res.status === 401) {
+        setLoading(false);
+        router.replace("/auth/signin");
+        return;
+      }
 
       if (res.status === 428) {
         setShowByok(true);
@@ -160,7 +178,7 @@ export default function AgentPage() {
         const errorData = await res.json();
         setLogs((prev) => {
           const next = [...prev];
-          next[currentStepIndex].status = "error";
+          if (next[currentStepIndex]) next[currentStepIndex] = { ...next[currentStepIndex], status: "error" };
           return [
             ...next,
             {
@@ -191,7 +209,7 @@ export default function AgentPage() {
         });
 
         // Redirect immediately to the new dedicated report page
-        setTimeout(() => {
+        animationRef.current = setTimeout(() => {
           router.push(`/reports/${data.id}`);
         }, 800);
       } else {
@@ -219,7 +237,10 @@ export default function AgentPage() {
     setByokLoading(true);
     try {
       const token = await getToken();
-      if (!token) return;
+      if (!token) {
+        router.replace("/auth/signin");
+        return;
+      }
       const res = await fetch(`${API_URL}/api/user/gemini-key`, {
         method: "POST",
         headers: {
@@ -244,6 +265,8 @@ export default function AgentPage() {
     }
   };
 
+  const requestError = logs.filter((log) => log.status === "error").at(-1)?.text;
+
   return (
     <div className="max-w-4xl mx-auto space-y-8 pb-20">
       {/* 1. INPUT AREA */}
@@ -264,9 +287,10 @@ export default function AgentPage() {
           </div>
 
           {hasCheckedByok && !showByok ? (
-            <div className="flex w-full max-w-md items-center space-x-2 animate-slide-up">
+            <div className="flex w-full max-w-md flex-col items-stretch gap-2 sm:flex-row animate-slide-up">
               <Input
                 placeholder="e.g. AAPL, TSLA..."
+                aria-label="Company or ticker"
                 className="h-14 text-lg bg-zinc-900 border-zinc-700 focus-visible:ring-emerald-500/50"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
@@ -275,6 +299,7 @@ export default function AgentPage() {
               <Button
                 size="lg"
                 className="h-14 px-8 bg-emerald-500 hover:bg-emerald-600 text-black font-semibold text-lg"
+                aria-label="Start analysis"
                 onClick={startResearch}
               >
                 <ArrowRight className="h-6 w-6" />
@@ -294,6 +319,7 @@ export default function AgentPage() {
               </p>
             </div>
           )}
+          {requestError && <p role="alert" className="text-sm text-red-400">{requestError}</p>}
         </div>
       )}
 
@@ -319,7 +345,7 @@ export default function AgentPage() {
                   >
                     <span className="text-zinc-600 select-none">{">"}</span>
                     <span
-                      className={`flex-1 ${
+                      className={`min-w-0 flex-1 wrap-anywhere ${
                         log.status === "error"
                           ? "text-red-400 font-semibold"
                           : log.status === "active"

@@ -25,6 +25,8 @@ function SignInForm() {
   const searchParams = useSearchParams();
   const [loading, setLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [googleError, setGoogleError] = useState(false);
+  const callbackFailed = searchParams.get("error") === "auth_code_error";
 
   // State Machine
   const [authStatus, setAuthStatus] = useState<AuthState>("idle");
@@ -146,10 +148,18 @@ function SignInForm() {
 
   const handleGoogleLogin = async () => {
     setIsGoogleLoading(true);
-    await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: `${window.location.origin}/auth/callback` },
-    });
+    setGoogleError(false);
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: `${window.location.origin}/auth/callback` },
+      });
+      if (error) throw error;
+    } catch {
+      setGoogleError(true);
+    } finally {
+      setIsGoogleLoading(false);
+    }
   };
 
   return (
@@ -176,6 +186,11 @@ function SignInForm() {
           }
         >
           <form onSubmit={handleLogin} className="space-y-6">
+            {(callbackFailed || googleError) && (
+              <p role="alert" className="text-sm text-red-400">
+                Google sign-in could not be completed. Try again or sign in with your password.
+              </p>
+            )}
             <div className="space-y-4">
               <InputWrapper>
                 <Input

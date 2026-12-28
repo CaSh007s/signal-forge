@@ -15,14 +15,14 @@ export function ByokModal({ isOpen, onSubmit, loading }: ByokModalProps) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-50 flex flex-col items-center overflow-y-auto overscroll-contain p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+      <div role="dialog" aria-modal="true" aria-labelledby="byok-title" className="my-auto w-full max-w-md shrink-0 bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
         <div className="p-6 space-y-6">
           <div className="space-y-2 text-center">
             <div className="h-12 w-12 mx-auto bg-emerald-500/10 rounded-full flex items-center justify-center border border-emerald-500/20 mb-4">
               <Key className="h-6 w-6 text-emerald-500" />
             </div>
-            <h2 className="text-2xl font-bold tracking-tight text-white">
+            <h2 id="byok-title" className="text-2xl font-bold tracking-tight text-white">
               Bring Your Own Key
             </h2>
             <p className="text-zinc-400 text-sm">
@@ -36,6 +36,8 @@ export function ByokModal({ isOpen, onSubmit, loading }: ByokModalProps) {
             <div className="space-y-2">
               <Input
                 type="password"
+                aria-label="Gemini API key"
+                autoFocus
                 placeholder="AIzaSy..."
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { User, LogOut, Settings, ChevronDown } from "lucide-react";
+import { User, LogOut, Settings, ChevronDown, Menu } from "lucide-react";
 import { useSidebar } from "@/context/sidebar-context";
 import { signOutAndClearKey } from "@/lib/auth";
 import Image from "next/image";
@@ -12,7 +12,7 @@ import { useUser } from "@/context/user-context";
 
 export function AppNavbar() {
   const router = useRouter();
-  const { isExpanded } = useSidebar();
+  const { isExpanded, canPin, setHovered } = useSidebar();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const { user, avatarUrl } = useUser();
@@ -43,33 +43,48 @@ export function AppNavbar() {
 
   return (
     <div
-      className="fixed top-0 right-0 z-40 h-16 flex items-center justify-between px-6 md:px-8 border-b border-white/5 bg-[#09090b]/80 backdrop-blur-md transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
+      className="fixed top-0 right-0 z-40 h-16 flex items-center justify-between gap-2 px-3 sm:px-6 md:px-8 border-b border-white/5 bg-[#09090b]/80 backdrop-blur-md transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]"
       style={{
-        left: isExpanded ? "280px" : "0px",
-        width: isExpanded ? "calc(100% - 280px)" : "100%",
+        left: canPin && isExpanded ? "280px" : "0px",
       }}
     >
       {/* LEFT: ENGINEERED WORDMARK */}
-      <Link href="/dashboard" className="group flex items-center gap-2">
-        <div className="relative w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center overflow-hidden transition-all duration-500 group-hover:border-emerald-500/30 group-hover:shadow-[0_0_20px_rgba(16,185,129,0.2)]">
-          <div className="absolute inset-0 bg-gradient-to-br from-emerald-500/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-          <span className="relative z-10 font-brand font-bold text-lg text-emerald-500 drop-shadow-[0_0_8px_rgba(16,185,129,0.5)]">
-            S
-          </span>
-        </div>
+      <div className="flex min-w-0 items-center gap-2">
+        {!canPin && (
+          <button
+            type="button"
+            aria-label="Open navigation"
+            aria-controls="app-navigation"
+            aria-expanded={isExpanded}
+            onClick={() => setHovered(!isExpanded)}
+            className="rounded-lg p-2 text-zinc-300 hover:bg-white/5"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+        )}
+        <Link href="/dashboard" className="group flex min-w-0 items-center gap-2">
+          <div className="relative w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center overflow-hidden transition-all duration-500 group-hover:border-emerald-500/30 group-hover:shadow-[0_0_20px_rgba(16,185,129,0.2)]">
+            <div className="absolute inset-0 bg-gradient-to-br from-emerald-500/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
+            <span className="relative z-10 font-brand font-bold text-lg text-emerald-500 drop-shadow-[0_0_8px_rgba(16,185,129,0.5)]">
+              S
+            </span>
+          </div>
 
-        <div className="flex flex-col justify-center h-full pt-1">
-          <span className="font-brand font-bold text-lg text-zinc-200 tracking-tight transition-all duration-500 group-hover:tracking-wide group-hover:text-white group-hover:-translate-y-[1px]">
-            SignalForge
-          </span>
-          <span className="h-[1px] w-0 bg-emerald-500/50 group-hover:w-full transition-all duration-700 ease-out" />
-        </div>
-      </Link>
+          <div className="flex flex-col justify-center h-full pt-1">
+            <span className="font-brand font-bold text-lg text-zinc-200 tracking-tight transition-all duration-500 group-hover:tracking-wide group-hover:text-white group-hover:-translate-y-[1px]">
+              SignalForge
+            </span>
+            <span className="h-[1px] w-0 bg-emerald-500/50 group-hover:w-full transition-all duration-700 ease-out" />
+          </div>
+        </Link>
+      </div>
 
       {/* RIGHT: PROFILE CONTROL */}
       <div className="relative" ref={dropdownRef}>
         <button
           onClick={() => setIsOpen(!isOpen)}
+          aria-label="Profile menu"
+          aria-expanded={isOpen}
           className={`flex items-center gap-3 pl-1 pr-3 py-1 rounded-full border transition-all duration-300 group overflow-hidden ${
             isOpen
               ? "border-emerald-500/50 bg-zinc-900"

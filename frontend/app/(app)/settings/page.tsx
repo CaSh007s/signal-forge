@@ -288,7 +288,7 @@ function ProfileSection({
         </div>
       </div>
 
-      <div className="grid gap-6">
+      <div className="grid gap-6 lg:grid-cols-3">
         <SettingsField label="Display Name">
           <Input
             value={formData.full_name}

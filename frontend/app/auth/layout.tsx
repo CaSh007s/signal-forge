@@ -8,7 +8,7 @@ export default function AuthLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="relative min-h-screen w-full bg-[#050505] overflow-hidden flex items-center justify-center font-sans selection:bg-emerald-500/30">
+    <div className="relative min-h-dvh w-full bg-[#050505] overflow-hidden flex items-center justify-center font-sans selection:bg-emerald-500/30">
       {/* 1. THE SLOWED, DIMMED GRID */}
       <div className="absolute inset-0 z-0 pointer-events-none">
         <div className="absolute inset-0 bg-[linear-gradient(to_right,#80808008_1px,transparent_1px),linear-gradient(to_bottom,#80808008_1px,transparent_1px)] bg-[size:60px_60px]"></div>
@@ -23,7 +23,7 @@ export default function AuthLayout({
       </div>
 
       {/* 2. THE CONTENT */}
-      <div className="relative z-10 w-full max-w-md px-4">{children}</div>
+      <div className="relative z-10 w-full max-w-md px-4 py-6">{children}</div>
     </div>
   );
 }

@@ -10,7 +10,7 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
   const { isPinned } = useSidebar();
 
   return (
-    <div className="relative min-h-screen bg-[#09090b] text-white selection:bg-emerald-500/30 font-sans overflow-x-hidden">
+    <div className="relative min-h-screen bg-[#09090b] text-white selection:bg-emerald-500/30 font-sans overflow-x-clip">
       {/* 1. AMBIENT BACKGROUND */}
       <div className="fixed inset-0 z-0 pointer-events-none">
         <div className="absolute inset-0 bg-[linear-gradient(to_right,#80808008_1px,transparent_1px),linear-gradient(to_bottom,#80808008_1px,transparent_1px)] bg-[size:40px_40px]"></div>

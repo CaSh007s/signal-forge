@@ -44,55 +44,82 @@ export default function ReportClient() {
   const [regenerating, setRegenerating] = useState(false);
   const [activeTimeframe, setActiveTimeframe] = useState("3M");
   const [chartLoading, setChartLoading] = useState(false);
+  const [chartError, setChartError] = useState(false);
+  const [reportError, setReportError] = useState("");
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
   useEffect(() => {
-    if (reportId) fetchReport(reportId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reportId]);
+    const controller = new AbortController();
 
-  const fetchReport = async (id: string) => {
-    setLoading(true);
-    try {
-      const token = await getToken();
-      if (!token) return;
-
-      const res = await fetch(`${API_URL}/api/reports/${id}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setReport({
-          title: data.company_name,
-          content: data.report_content,
-          chartData: data.chart_data || undefined,
-          sentiment_score: data.sentiment_score,
+    const fetchReport = async () => {
+      setLoading(true);
+      setReportError("");
+      setReport(null);
+      setActiveTimeframe("3M");
+      setChartError(false);
+      try {
+        const token = await getToken();
+        if (controller.signal.aborted) return;
+        if (!token) {
+          router.replace("/auth/signin");
+          return;
+        }
+        const response = await fetch(`${API_URL}/api/reports/${reportId}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
         });
-      } else {
-        console.error("Failed to fetch report");
+        if (controller.signal.aborted) return;
+        if (response.status === 401) {
+          router.replace("/auth/signin");
+          return;
+        }
+        if (response.status === 404) {
+          setReportError("Report not found.");
+          return;
+        }
+        if (!response.ok) throw new Error("Report request failed");
+        const data = await response.json();
+        if (!controller.signal.aborted) {
+          setReport({
+            title: data.company_name,
+            content: data.report_content,
+            chartData: data.chart_data || undefined,
+            sentiment_score: data.sentiment_score ?? undefined,
+          });
+        }
+      } catch {
+        if (!controller.signal.aborted) setReportError("Could not load this report. Please try again.");
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
-    } catch (error) {
-      console.error(error);
-    } finally {
-      setLoading(false);
+    };
+
+    void fetchReport();
+    return () => controller.abort();
+  }, [API_URL, reportId, router]);
+
+  const copyToClipboard = async () => {
+    if (!report) return;
+    try {
+      await navigator.clipboard.writeText(report.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      alert("Could not copy the report. Please try again.");
     }
   };
 
-  const copyToClipboard = () => {
-    if (!report) return;
-    navigator.clipboard.writeText(report.content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
   const regenerateReport = async () => {
-    if (!report) return;
+    if (!report || chartLoading || regenerating) return;
     setRegenerating(true);
 
     try {
       const token = await getToken();
-      if (!token) return;
+      if (!token) {
+        router.replace("/auth/signin");
+        return;
+      }
 
       const res = await fetch(`${API_URL}/api/analyze`, {
         method: "POST",
@@ -124,8 +151,10 @@ export default function ReportClient() {
           title: data.company_name,
           content: data.report_content,
           chartData: data.chart_data || undefined,
-          sentiment_score: data.sentiment_score,
+          sentiment_score: data.sentiment_score ?? undefined,
         });
+        setActiveTimeframe("3M");
+        setChartError(false);
       } else {
         alert("Failed to regenerate report. Please try again.");
       }
@@ -138,29 +167,31 @@ export default function ReportClient() {
   };
 
   const handleTimeframeChange = async (tf: string) => {
-    if (!report || chartLoading || activeTimeframe === tf || !reportId) return;
-    setActiveTimeframe(tf);
+    if (!report || chartLoading || regenerating || activeTimeframe === tf || !reportId) return;
     setChartLoading(true);
+    setChartError(false);
 
     try {
       const token = await getToken();
-      if (!token) return;
-
-      const res = await fetch(
-        `${API_URL}/api/reports/${reportId}/chart?timeframe=${tf}`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        },
-      );
-
-      if (res.ok) {
-        const newData = await res.json();
-        setReport({ ...report, chartData: newData });
-      } else {
-        console.error("Failed to fetch updated chart");
+      if (!token) {
+        router.replace("/auth/signin");
+        return;
       }
-    } catch (error) {
-      console.error("Error fetching chart variations:", error);
+      const response = await fetch(
+        `${API_URL}/api/reports/${reportId}/chart?timeframe=${tf}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (response.status === 401) {
+        router.replace("/auth/signin");
+        return;
+      }
+      if (!response.ok) throw new Error("Timeframe request failed");
+      const chartData: ChartData = await response.json();
+      if (!chartData.history?.length) throw new Error("No chart data");
+      setReport((current) => current ? { ...current, chartData } : current);
+      setActiveTimeframe(tf);
+    } catch {
+      setChartError(true);
     } finally {
       setChartLoading(false);
     }
@@ -269,7 +300,7 @@ export default function ReportClient() {
   if (!report) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] space-y-4">
-        <p className="text-zinc-400">Report not found.</p>
+        <p role="alert" className="text-zinc-400">{reportError || "Report unavailable."}</p>
         <Button onClick={() => router.push("/dashboard")} variant="outline">
           Return to Dashboard
         </Button>
@@ -292,7 +323,7 @@ export default function ReportClient() {
         </Button>
 
         {/* HEADER */}
-        <div className="sticky top-0 z-10 bg-zinc-950/80 backdrop-blur-md border-b border-zinc-800 py-4 -mx-4 px-4 md:-mx-8 md:px-8 flex items-center justify-between">
+        <div className="lg:sticky lg:top-16 z-10 bg-zinc-950/80 backdrop-blur-md border-b border-zinc-800 py-4 -mx-4 px-4 md:-mx-8 md:px-8 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 bg-emerald-500/10 rounded-lg flex items-center justify-center border border-emerald-500/20">
               <TrendingUp className="h-5 w-5 text-emerald-500" />
@@ -307,7 +338,7 @@ export default function ReportClient() {
             </div>
           </div>
 
-          <div className="flex gap-2 items-center">
+          <div className="flex flex-wrap gap-2 items-center">
             {report.sentiment_score !== undefined && (
               <div
                 className={`text-xs font-mono mr-2 px-3 py-1.5 rounded-lg border ${
@@ -326,7 +357,7 @@ export default function ReportClient() {
               size="sm"
               className="bg-zinc-900 border-zinc-700 text-zinc-300 hover:text-white"
               onClick={regenerateReport}
-              disabled={regenerating || downloading}
+              disabled={regenerating || downloading || chartLoading}
             >
               <RefreshCw
                 className={`h-4 w-4 mr-2 ${regenerating ? "animate-spin text-emerald-500" : ""}`}
@@ -365,7 +396,7 @@ export default function ReportClient() {
         </div>
 
         {/* STEALTH RENDER FOR PDF */}
-        <div className="overflow-hidden h-0 w-0">
+        <div aria-hidden="true" inert className="overflow-hidden h-0 w-0">
           <div
             id="print-content"
             style={{
@@ -509,17 +540,22 @@ export default function ReportClient() {
 
         {/* VISIBLE UI */}
         <div
-          className={`bg-bg p-4 rounded-xl transition-opacity duration-300 ${regenerating ? "opacity-50 pointer-events-none" : "opacity-100"}`}
+          className={`bg-bg p-0 sm:p-4 rounded-xl transition-opacity duration-300 ${regenerating ? "opacity-50 pointer-events-none" : "opacity-100"}`}
         >
           {report.chartData && report.chartData.history && (
-            <div className="mt-6 mb-8 p-4 bg-zinc-900/50 rounded-lg border border-zinc-800">
+            <div className="mt-6 mb-8 p-2 sm:p-4 bg-zinc-900/50 rounded-lg border border-zinc-800">
               <StockChart
                 data={report.chartData.history}
                 currency={report.chartData.currency}
                 timeframe={activeTimeframe}
                 onTimeframeChange={handleTimeframeChange}
-                isLoading={chartLoading}
+                isLoading={chartLoading || regenerating}
               />
+              {chartError && (
+                <p role="alert" className="text-sm text-red-400">
+                  Could not load that timeframe. The previous chart is still displayed.
+                </p>
+              )}
             </div>
           )}
           <div className="prose prose-invert prose-emerald max-w-none">

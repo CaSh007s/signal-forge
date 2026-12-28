@@ -40,21 +40,22 @@ export function StockChart({
   const buffer = (maxPrice - minPrice) * 0.1;
 
   return (
-    <div className="w-full h-87.5 bg-zinc-950/50 border border-zinc-800 rounded-xl p-4 mb-8">
-      <div className="flex items-center justify-between mb-4 px-2">
-        <div className="flex items-center gap-4">
+    <div className="flex min-w-0 w-full h-87.5 flex-col bg-zinc-950/50 border border-zinc-800 rounded-xl p-4 mb-8">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4 sm:px-2">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-4">
           <h3 className="text-sm font-medium text-zinc-400">
             {timeframe ? `${timeframe} Performance` : "Performance"}
           </h3>
 
           {onTimeframeChange && (
-            <div className="flex bg-zinc-900 rounded-lg p-1 border border-zinc-800">
+            <div className="flex flex-wrap bg-zinc-900 rounded-lg p-1 border border-zinc-800">
               {["1M", "3M", "1Y", "5Y"].map((tf) => (
                 <button
                   key={tf}
                   onClick={() => onTimeframeChange(tf)}
                   disabled={isLoading}
-                  className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${
+                  aria-pressed={timeframe === tf}
+                  className={`px-2 sm:px-3 py-1 text-xs font-medium rounded-md transition-all ${
                     timeframe === tf
                       ? "bg-zinc-800 text-white shadow-sm"
                       : "text-zinc-500 hover:text-zinc-300"
@@ -84,7 +85,7 @@ export function StockChart({
       </div>
 
       <div
-        className={`transition-opacity duration-300 w-full h-[85%] ${isLoading ? "opacity-50 pointer-events-none" : "opacity-100"}`}
+        className={`transition-opacity duration-300 w-full flex-1 min-h-0 ${isLoading ? "opacity-50 pointer-events-none" : "opacity-100"}`}
       >
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data}>

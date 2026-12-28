@@ -5,8 +5,7 @@ import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Search, Plus, TrendingUp, Clock, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/lib/supabase";
-import { getToken } from "@/lib/auth";
+import { API_URL, getToken } from "@/lib/auth";
 
 interface ChartData {
   symbol: string;
@@ -38,60 +37,77 @@ export default function DashboardPage() {
   const [reports, setReports] = useState<Report[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+  const [loadError, setLoadError] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [deleteError, setDeleteError] = useState("");
+  const [deletingIds, setDeletingIds] = useState<number[]>([]);
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchReports = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) {
-        router.push("/auth/signin");
-        return;
-      }
-
       try {
         const token = await getToken();
-        if (!token) return;
-
-        const res = await fetch(`${API_URL}/api/reports`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-
-        if (res.ok) {
-          const data: APIReport[] = await res.json();
-          const enriched: Report[] = data.map((r) => ({
-            ...r,
-            sentiment_score: r.sentiment_score ?? 50,
-          }));
-          setReports(enriched);
+        if (controller.signal.aborted) return;
+        if (!token) {
+          router.replace("/auth/signin");
+          return;
         }
-      } catch (error) {
-        console.error("Failed to fetch history:", error);
+
+        const response = await fetch(`${API_URL}/api/reports`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (response.status === 401) {
+          router.replace("/auth/signin");
+          return;
+        }
+        if (!response.ok) throw new Error("Archive request failed");
+        const data: APIReport[] = await response.json();
+        if (!controller.signal.aborted) {
+          setReports(data.map((report) => ({
+            ...report,
+            sentiment_score: report.sentiment_score ?? 50,
+          })));
+        }
+      } catch {
+        if (!controller.signal.aborted) setLoadError(true);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
 
-    fetchReports();
-  }, [router, API_URL]);
+    void fetchReports();
+    return () => controller.abort();
+  }, [router, reload]);
 
   const handleDelete = async (e: React.MouseEvent, id: number) => {
     e.stopPropagation();
-    if (!confirm("Purge this report from the archive?")) return;
+    if (deletingIds.includes(id) || !confirm("Purge this report from the archive?")) return;
 
-    setReports((prev) => prev.filter((r) => r.id !== id));
-
+    setDeleteError("");
+    setDeletingIds((prev) => [...prev, id]);
+    const sessionError = "Your session has expired. Sign in again to delete this report.";
     try {
       const token = await getToken();
-      if (token) {
-        await fetch(`${API_URL}/api/reports/${id}`, {
-          method: "DELETE",
-          headers: { Authorization: `Bearer ${token}` },
-        });
+      if (!token) {
+        setDeleteError(sessionError);
+        return;
       }
-    } catch (error) {
-      console.error("Delete failed:", error);
+      const response = await fetch(`${API_URL}/api/reports/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (response.status === 401) {
+        setDeleteError(sessionError);
+        return;
+      }
+      if (!response.ok) throw new Error("Delete request failed");
+      setReports((prev) => prev.filter((report) => report.id !== id));
+    } catch {
+      setDeleteError("Could not delete the report. Please try again.");
+    } finally {
+      setDeletingIds((prev) => prev.filter((reportId) => reportId !== id));
     }
   };
 
@@ -125,16 +141,17 @@ export default function DashboardPage() {
           initial={{ opacity: 0, x: 20 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ delay: 0.2 }}
-          className="flex items-center gap-4"
+          className="flex min-w-0 flex-wrap items-center gap-4"
         >
-          <div className="relative group">
+          <div className="relative group w-full sm:w-auto">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-600 group-focus-within:text-emerald-500 transition-colors" />
             <input
               type="text"
               placeholder="Filter ticker..."
+              aria-label="Filter ticker"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="bg-zinc-900/50 border border-zinc-800 focus:border-emerald-500/50 rounded-full py-2 pl-10 pr-4 text-sm text-white placeholder:text-zinc-600 outline-none w-48 focus:w-64 transition-all duration-500"
+              className="bg-zinc-900/50 border border-zinc-800 focus:border-emerald-500/50 rounded-full py-2 pl-10 pr-4 text-sm text-white placeholder:text-zinc-600 outline-none w-full sm:w-48 lg:focus:w-64 transition-all duration-500"
             />
           </div>
 
@@ -147,6 +164,8 @@ export default function DashboardPage() {
         </motion.div>
       </div>
 
+      {deleteError && <p role="alert" className="text-sm text-red-400">{deleteError}</p>}
+
       {/* 2. GRID */}
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -157,12 +176,23 @@ export default function DashboardPage() {
             />
           ))}
         </div>
+      ) : loadError ? (
+        <div className="space-y-3 text-sm">
+          <p role="alert" className="text-red-400">Could not load your archive.</p>
+          <Button variant="outline" onClick={() => {
+            setLoadError(false);
+            setLoading(true);
+            setReload((value) => value + 1);
+          }}>
+            Try again
+          </Button>
+        </div>
       ) : filteredReports.length === 0 ? (
         <div className="h-96 flex flex-col items-center justify-center border border-dashed border-zinc-800 rounded-3xl bg-zinc-900/10">
           <div className="w-16 h-16 bg-zinc-900 rounded-full flex items-center justify-center mb-4">
             <TrendingUp className="w-6 h-6 text-zinc-600" />
           </div>
-          <p className="text-zinc-500 font-light">Your archive is empty.</p>
+          <p className="text-zinc-500 font-light">{reports.length ? "No matching reports." : "Your archive is empty."}</p>
           <Button
             variant="link"
             onClick={() => router.push("/agent")}
@@ -179,6 +209,7 @@ export default function DashboardPage() {
                 key={report.id}
                 report={report}
                 index={i}
+                deleting={deletingIds.includes(report.id)}
                 onDelete={(e) => handleDelete(e, report.id)}
               />
             ))}
@@ -192,10 +223,12 @@ export default function DashboardPage() {
 function ReportCard({
   report,
   index,
+  deleting,
   onDelete,
 }: {
   report: Report;
   index: number;
+  deleting: boolean;
   onDelete: (e: React.MouseEvent) => void;
 }) {
   const router = useRouter();
@@ -262,7 +295,9 @@ function ReportCard({
 
             <button
               onClick={onDelete}
-              className="opacity-0 group-hover:opacity-100 p-2 hover:bg-red-500/20 hover:text-red-400 text-zinc-600 rounded-lg transition-all duration-200"
+              disabled={deleting}
+              aria-label={`Delete ${report.company_name} report`}
+              className="[@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 disabled:cursor-wait p-2 hover:bg-red-500/20 hover:text-red-400 text-zinc-600 rounded-lg transition-all duration-200"
               title="Delete Report"
             >
               <Trash2 className="w-4 h-4" />

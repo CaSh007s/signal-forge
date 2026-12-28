@@ -2,7 +2,7 @@
 
 ## Checkpoint
 
-Session 6 · **Phase 5 complete**. Awaiting explicit Phase 6 approval. Clean incoming HEAD `181f6180d2c571b198a30ca532c7c5e430d8de5f` contained Phase 4. The Phase 5 working changes are listed in the Session 6 handoff.
+Session 7 · **Phase 6 complete**. Awaiting explicit Phase 7 approval. Incoming working tree was clean at `fb9a4f3ec276091bf8e2ce4324125cc3c34c10ca`. Phase 6 changes remain local.
 
 Baseline: `main` at `038859379a4b3d7c3945197a05199e394b0c3fa7` (same as local `origin/main`). Initial `git status --short --branch --untracked-files=all` showed only untracked `.vscode/settings.json`. No tracked diff. No earlier tracker or session to reconcile.
 
@@ -69,7 +69,7 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 | SF-001 | High | Verified | The old ticker-only key returned another owner's report and ID. `backend/app/api/endpoints.py` now matches the owner, ticker, requested currency and current saved response. Redis holds a 12-hour freshness marker. | In-memory API tests covered two owners, currency switches, repeated requests, regeneration, deletion, purge and stale markers. Retest against isolated Redis and PostgreSQL during regression. |
 | SF-002 | High | Confirmed | `backend/app/main.py::lifespan` prints the full Redis URL on successful limiter initialization. Credential-bearing URLs would be written to logs. | Phase 8 with Phase 3 configuration review. Omit connection details and check captured logs with synthetic values on success and failure. |
 | SF-003 | Medium | Verified | Duplicate registrations let OpenAPI document shadowed handlers. With explicit approval, removed the duplicate detail GET and DELETE in `backend/app/api/reports.py` and documented the actual 200 JSON DELETE response in `api/endpoints.py`. | Mounted API tests confirmed owner-only detail access, 404s for another owner, 200 DELETE, updated schema and both collection URLs. Generated clients may observe a changed GET operation ID and detail tags. |
-| SF-004 | Medium | Confirmed | `frontend/app/(app)/dashboard/DashboardClient.tsx::handleDelete` removes a row before checking the token, ignores HTTP status and never restores it on failure. UI and persisted archive can diverge. | Phases 6/7. Reconcile failed deletions. Check missing token, network failure, non-2xx and success using mocks. |
+| SF-004 | Medium | Verified | The dashboard removed a card before validating its delete request. Cards now remain visible until the API accepts deletion. Session, HTTP and connection failures show feedback and re-enable the action. | Headless Brave verified missing session, 401, 500, offline and success, including preservation of the other report. |
 | SF-005 | Medium | Verified | Settings previously exported a fixed empty message and all Supabase metadata. The user selected saved reports plus basic profile fields. `frontend/lib/archive.ts` checks session ownership and reads the authenticated list. | Populated, empty, failed and mismatched-session export fixtures passed. Only ID, email, creation time, name, avatar style and currency are included from the profile. |
 | SF-006 | Medium | Verified | `backend/test_agent.py` imported the missing `app_graph` symbol, sent obsolete company/ticker fields and expected a report field. The script now uses the actual graph export, a typed message state and the final message from streamed agent updates. | Phase 2. Offline fake-graph verification passed. Live LangGraph/provider execution remains pending. |
 | SF-007 | Low | Verified | `README.md` described Next.js 14 while `frontend/package.json` declares ^16.1.6. Updated the badge and stack table to Next.js 16. | Temporary pnpm resolution reported Next.js 16.5.3. The checked-in frontend version range is unchanged. |
@@ -81,7 +81,7 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 | SF-009 | Verified | User confirmed BYOK exemption and key retention until explicit logout or purge. Removed daily checks and increments for the only supported key sources, personal and admin. Removed unload deletion and local key-status trust. Tested generation, regeneration, provider rate limits, logout and purge with mocks. Recheck session transitions in Phase 7. |
 | SF-010 | Verified | Phase 3. Frontend type-check, backend app import and API schema generation passed in disposable pnpm and uv projects. Setup and versions are below. These checks use freshly resolved compatible versions. The exact hosted packages, build and runtime services were not verified. |
 | SF-011 | Pending | Phase 8. Phase 1 found no current checked-in text references to `backend/sql_app.db` or `dump.rdb`. Their Git addition history points to early auth and autosave work. Contents, ownership, retention and deployed use remain unknown. Both files were retained without opening them. |
-| SF-015 | Confirmed | Low · Phase 6. The OAuth callback redirects failed exchanges to `/auth/signin?error=auth_code_error`, but the sign-in page only reads `mfa_required` and never displays the callback error. Keep the route and defer the user-facing message to the UI error-state review. |
+| SF-015 | Verified | Low · The sign-in form now displays failed callback and Google initiation messages. Brave exercised the real callback redirect without a code and a mocked provider failure. The Google button became available again. |
 | SF-016 | Confirmed | Low · Phase 9. LangChain warned about the deprecated Tavily integration. Phase 4 mocked its query, list output and DuckDuckGo exception fallback successfully. Defer migration until compatibility is established. |
 
 ### Phase 1 removals
@@ -113,6 +113,15 @@ Implemented owner-specific freshness markers, post-commit invalidation, optional
 | SF-021 | Medium | Verified | Looking up an EUR chart in GBP persisted new prices. List and detail now convert a response model. Tests prohibited commits during reads and confirmed the original prices and currency on subsequent reads. |
 | SF-022 | High | Verified | A cache failure after commit returned 500 despite a saved report. Redis errors now degrade to a miss or a logged write/invalidation failure. Tests injected Redis connection failures and a failed SQL commit. The previous report and marker survived rollback. |
 
+### Phase 6 evidence
+
+| ID | Severity | Status | Finding and change |
+| --- | --- | --- | --- |
+| SF-023 | Medium | Verified | A failed timeframe change previously relabeled the existing chart. Report view now advances the label only after valid data arrives. Brave verified HTTP 500, same-label retention, retry and successful 1Y selection. |
+| SF-024 | Medium | Verified | At 320 × 260 CSS pixels the BYOK modal clipped its heading and action. The dialog now scrolls. Report and chart controls wrap and authentication can scroll. Verified BYOK submission and signup navigation in the short viewport and report/chart control bounds at 320px. |
+| SF-025 | Medium | Verified | A saved 280px sidebar offset was applied to narrow viewports by both the layout and navbar. Desktop pinning now depends on width and hover support. Verified desktop pin persistence, compact navigation open/close and content bounds at 1440px, 720px and 320px. |
+| SF-026 | Medium | Verified | Agent errors disappeared with the progress view, report failures looked like missing data, and failed OAuth initiation left the button busy. Brave verified persistent agent 429 feedback, a distinct HTTP 500 report error, archive list retry, and recoverable Google initiation failure. |
+
 ## Roadmap and dependencies
 
 - [x] **0 — Baseline.** Map code and flows, capture evidence and limitations, establish this checkpoint.
@@ -121,7 +130,7 @@ Implemented owner-specific freshness markers, post-commit invalidation, optional
 - [x] **3 — Dependencies and configuration.** Resolved SF-007 and restored isolated checks for SF-010. Mapped dependency manifests and configuration variables, added blank templates, and preserved existing deployment manifests.
 - [x] **4 — Business logic.** Verified analysis validation and error mapping, report parsing and regeneration, BYOK policy, currency fallback and the settings archive using isolated checks.
 - [x] **5 — API and data integrity.** Verified report ownership, persistence, rollback, read-only chart conversion, cache invalidation, collection routes and approved schema corrections.
-- [ ] **6 — UI reliability.** Cover authentication, agent, archive, charts, settings, export, loading/error states and SF-004. Exercise desktop, mobile, short and zoomed viewports while preserving the design.
+- [x] **6 — UI reliability.** Fixed archive request states, OAuth errors, agent error visibility, chart timeframe recovery and narrow or short viewport clipping. Verified in headless Brave with synthetic fixtures.
 - [ ] **7 — State and persistence.** Check session transitions, local flags, preferences, concurrent requests, counters, TTLs and invalidation after regeneration/deletion/purge. Recheck SF-001/004/009. Offline-first sync is **Not Applicable** because no offline queue or service worker was identified. Network failure recovery remains in scope.
 - [ ] **8 — Security and privacy.** Review auth boundaries, MFA, owner checks, key handling, metadata exports, logging, CORS and retained artifacts. Recheck SF-001/002/005/011 using synthetic data. Do not expose real secrets.
 - [ ] **9 — Performance and resource use.** Examine synchronous work in async analysis, repeated report conversions/commits, provider calls, Redis lifecycle, subscriptions, timers and chart/PDF memory. Measure before optimizing.
@@ -234,3 +243,24 @@ Wait for explicit Phase 5 approval. Read this tracker, inspect Git status, compa
 ### Next session
 
 Wait for explicit Phase 6 approval. Read the tracker, inspect Git status and compare HEAD with `181f618` and the paths above. Start SF-004 in `frontend/app/(app)/dashboard/DashboardClient.tsx::handleDelete`. Reproduce a failed DELETE, missing session and network failure with mocks before editing. Confirm successful deletion removes the right card and that failures keep the archive consistent. Then address SF-015 and the remaining responsive and interaction checks, preserving the current design. Stop at the Phase 6 checkpoint or boundary.
+
+## Session 7 handoff
+
+### Changes and decisions
+
+- `frontend/app/(app)/dashboard/DashboardClient.tsx` waits for server acknowledgement before removing a card. Disables the button while that ID is pending, preserves cards on errors, distinguishes an empty search from an empty archive and exposes a retry when the archive load fails.
+- `frontend/app/auth/signin/page.tsx` reports OAuth callback and initiation failures. `frontend/app/auth/layout.tsx` and `frontend/app/auth/signup/page.tsx` keep forms reachable on short screens and stack signup fields at narrow widths.
+- `frontend/app/(app)/agent/AgentClient.tsx` keeps request failure messages visible after loading and handles expired sessions in the research and BYOK flows. It clears the pending progress or navigation timer when unmounted. `frontend/components/ByokModal.tsx` allows vertical scrolling and labels the dialog and key input.
+- `frontend/app/(app)/reports/[id]/ReportClient.tsx` separates load failure from a missing report, waits for chart data before selecting a timeframe, resets to 3M after a successful regeneration, and reports clipboard failure. Report actions wrap and hidden PDF content is excluded from focus and accessibility navigation. `frontend/components/stock-chart.tsx` fits wrapped timeframe controls above the chart.
+- `frontend/app/(app)/layout.tsx`, `frontend/context/sidebar-context.tsx`, `frontend/components/layout/app-navbar.tsx` and `frontend/components/layout/latent-sidebar.tsx` retain saved pin preferences and apply the offset only at desktop widths with a hover-capable pointer. An explicit open/close control handles compact navigation. `frontend/app/(app)/settings/page.tsx` lays out profile fields side by side on wider screens. Updated this tracker. No files added or deleted.
+
+### Verification and limits
+
+- Before edits, a Node fixture executed the original dashboard handler and observed removal on missing session, HTTP 500, connection failure and success. The browser baseline confirmed the wrong chart timeframe after HTTP 500 and BYOK clipping at 320 × 260. The sidebar issue was confirmed by the unconditional offset in source.
+- Copied current tracked frontend sources into the Session 4 isolated tree and ran `pnpm --dir /tmp/signal-forge-phase3.Vg83uw/frontend exec tsc --noEmit --incremental false --pretty false`. After correcting a misspelled sidebar state setter, it exited 0. `git diff --check` passed.
+- Booted the isolated Next dev tree on 127.0.0.1:3696 with fixture Supabase and fallback fonts. Headless Brave used Playwright installed in `/tmp/signal-forge-phase3.Vg83uw/browser-check` and intercepted the API with synthetic records. `pnpm --dir /tmp/signal-forge-phase3.Vg83uw/browser-check exec node verify.cjs` exited 0. Verified archive load retry and filtering, per-card delete failure and success, narrow navigation, report failure, chart retry, short BYOK submission, agent 429 feedback, OAuth failure recovery, signup scroll, and JSON and PDF downloads. The PDF downloaded with fallback fonts after the fixture blocked remote CSS. PDF page content and font fidelity were not inspected.
+- Browser checks used 1440 × 900 desktop, 720 × 450 (equivalent CSS width and height for a 200% zoom check), 320 × 400 mobile and 320 × 260 short viewports. Native browser zoom, live successful OAuth/MFA, external providers and physical devices were outside the fixture pass. The temporary dev server was stopped. No production build, live data, commit or deployment.
+
+### Next session
+
+Wait for explicit Phase 7 approval. Read the tracker, inspect Git status and compare HEAD with `fb9a4f3`. Start with concurrent analysis/regeneration and cache invalidation from SF-001 and SF-022. Check overlapping requests, session changes, key status across tabs and stale responses with isolated fixtures. Keep general performance optimization and hosted checks in their planned phases.

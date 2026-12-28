@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect } from "react";
 
 interface SidebarContextType {
   isPinned: boolean;
+  canPin: boolean;
   isHovered: boolean;
   setHovered: (hover: boolean) => void;
   togglePin: () => void;
@@ -13,29 +14,34 @@ interface SidebarContextType {
 const SidebarContext = createContext<SidebarContextType | undefined>(undefined);
 
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
-  const [isPinned, setIsPinned] = useState(false);
+  const [pinPreference, setPinPreference] = useState(false);
+  const [canPin, setCanPin] = useState(false);
   const [isHovered, setHovered] = useState(false);
 
   useEffect(() => {
-    setTimeout(() => {
-      const saved = localStorage.getItem("sidebar-pinned");
-      if (saved === "true") setIsPinned(true);
-    }, 0);
+    const media = window.matchMedia("(min-width: 64rem) and (hover: hover)");
+    const syncViewport = () => {
+      setCanPin(media.matches);
+      setHovered(false);
+    };
+    setPinPreference(localStorage.getItem("sidebar-pinned") === "true");
+    syncViewport();
+    media.addEventListener("change", syncViewport);
+    return () => media.removeEventListener("change", syncViewport);
   }, []);
 
   const togglePin = () => {
-    setIsPinned((prev) => {
-      const newState = !prev;
-      localStorage.setItem("sidebar-pinned", String(newState));
-      return newState;
-    });
+    const next = !pinPreference;
+    setPinPreference(next);
+    localStorage.setItem("sidebar-pinned", String(next));
   };
 
+  const isPinned = canPin && pinPreference;
   const isExpanded = isPinned || isHovered;
 
   return (
     <SidebarContext.Provider
-      value={{ isPinned, isHovered, setHovered, togglePin, isExpanded }}
+      value={{ isPinned, canPin, isHovered, setHovered, togglePin, isExpanded }}
     >
       {children}
     </SidebarContext.Provider>

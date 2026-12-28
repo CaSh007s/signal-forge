@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion, Variants, AnimatePresence } from "framer-motion";
-import { LayoutDashboard, Radio, Pin, PinOff } from "lucide-react";
+import { LayoutDashboard, Radio, Pin, PinOff, X } from "lucide-react";
 import { useSidebar } from "@/context/sidebar-context";
 
 const menuItems = [
@@ -23,13 +23,13 @@ const itemVariants: Variants = {
 
 export function LatentSidebar() {
   const pathname = usePathname();
-  const { isPinned, isExpanded, togglePin, setHovered } = useSidebar();
+  const { isPinned, isExpanded, canPin, togglePin, setHovered } = useSidebar();
 
   return (
     <>
       {/* 1. GLASS SEAMS */}
       <AnimatePresence>
-        {!isExpanded && (
+        {canPin && !isExpanded && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: [0.2, 0.6, 0.2], scale: 1 }}
@@ -46,7 +46,7 @@ export function LatentSidebar() {
       </AnimatePresence>
 
       {/* 2. TRIGGER ZONE */}
-      {!isPinned && (
+      {canPin && !isPinned && (
         <div
           onMouseEnter={() => setHovered(true)}
           className="fixed left-0 top-0 w-6 h-full z-50 bg-transparent"
@@ -55,6 +55,8 @@ export function LatentSidebar() {
 
       {/* 3. THE PANEL */}
       <motion.div
+        id="app-navigation"
+        inert={!isExpanded}
         initial={false}
         animate={{
           width: isExpanded ? 280 : 0,
@@ -65,10 +67,13 @@ export function LatentSidebar() {
             : "rgba(255,255,255,0)",
         }}
         transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-        onMouseLeave={() => setHovered(false)}
-        className="fixed left-0 top-0 h-full z-50 overflow-hidden flex flex-col border-r border-transparent"
+        onMouseLeave={() => canPin && setHovered(false)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !isPinned) setHovered(false);
+        }}
+        className="fixed left-0 top-0 h-dvh max-w-full z-50 overflow-x-hidden overflow-y-auto flex flex-col border-r border-transparent"
       >
-        <div className="w-[280px] h-full flex flex-col p-6 relative">
+        <div className="w-[280px] min-h-full shrink-0 flex flex-col p-6 relative">
           <div className="absolute inset-0 opacity-[0.03] pointer-events-none bg-[url('https://grainy-gradients.vercel.app/noise.svg')]" />
 
           <motion.div
@@ -89,10 +94,13 @@ export function LatentSidebar() {
               className="flex justify-end pr-2"
             >
               <button
-                onClick={togglePin}
+                aria-label={canPin ? (isPinned ? "Unpin navigation" : "Pin navigation") : "Close navigation"}
+                onClick={canPin ? togglePin : () => setHovered(false)}
                 className="text-zinc-600 hover:text-emerald-400 transition-colors p-2 rounded-full hover:bg-white/5"
               >
-                {isPinned ? (
+                {!canPin ? (
+                  <X className="w-4 h-4" />
+                ) : isPinned ? (
                   <PinOff className="w-4 h-4" />
                 ) : (
                   <Pin className="w-4 h-4" />
@@ -105,7 +113,7 @@ export function LatentSidebar() {
               {menuItems.map((item) => {
                 const isActive = pathname === item.href;
                 return (
-                  <Link key={item.name} href={item.href}>
+                  <Link key={item.name} href={item.href} onClick={() => setHovered(false)}>
                     <motion.div
                       variants={itemVariants}
                       className={`group flex items-center gap-4 p-3 rounded-xl transition-all duration-300 border border-transparent ${
