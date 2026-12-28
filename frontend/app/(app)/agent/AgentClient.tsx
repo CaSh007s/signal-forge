@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Terminal } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { getToken } from "@/lib/auth";
+import { API_URL, getToken } from "@/lib/auth";
 import { ByokModal } from "@/components/ByokModal";
 
 export default function AgentPage() {
@@ -21,7 +21,6 @@ export default function AgentPage() {
   const [hasCheckedByok, setHasCheckedByok] = useState(false);
   const [byokLoading, setByokLoading] = useState(false);
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
   const logsEndRef = useRef<HTMLDivElement>(null);
   const animationRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -32,8 +31,8 @@ export default function AgentPage() {
   // Check BYOK Status on Mount
   useEffect(() => {
     const checkByokStatus = async () => {
-      // If we already know they have a key from local storage, don't check
-      if (localStorage.getItem("hasGeminiKey") === "true") {
+      if (new URLSearchParams(window.location.search).get("byok") === "required") {
+        setShowByok(true);
         setHasCheckedByok(true);
         return;
       }
@@ -48,8 +47,6 @@ export default function AgentPage() {
           const data = await res.json();
           if (!data.hasKey) {
             setShowByok(true);
-          } else {
-            localStorage.setItem("hasGeminiKey", "true");
           }
         }
       } catch (err) {
@@ -59,26 +56,7 @@ export default function AgentPage() {
       }
     };
     checkByokStatus();
-  }, [API_URL]);
-
-  // Clear BYOK Key on Window Close
-  useEffect(() => {
-    const handleUnload = () => {
-      getToken().then((token) => {
-        if (token) {
-          fetch(`${API_URL}/api/user/gemini-key`, {
-            method: "DELETE",
-            headers: { Authorization: `Bearer ${token}` },
-            keepalive: true,
-          }).catch(() => {});
-        }
-      });
-      localStorage.removeItem("hasGeminiKey");
-    };
-
-    window.addEventListener("beforeunload", handleUnload);
-    return () => window.removeEventListener("beforeunload", handleUnload);
-  }, [API_URL]);
+  }, []);
 
   const startResearch = async () => {
     if (!input.trim()) return;
@@ -154,7 +132,6 @@ export default function AgentPage() {
       if (animationRef.current) clearTimeout(animationRef.current);
 
       if (res.status === 428) {
-        localStorage.removeItem("hasGeminiKey");
         setShowByok(true);
         setLogs((prev) => [
           ...prev,
@@ -171,7 +148,7 @@ export default function AgentPage() {
         setLogs((prev) => [
           ...prev,
           {
-            text: "🛑 Daily Limit Exceeded: You have reached your 3 Agent generations per day.",
+            text: "🛑 Gemini usage limit reached. Please try again later.",
             status: "error" as const,
           },
         ]);
@@ -252,7 +229,9 @@ export default function AgentPage() {
         body: JSON.stringify({ api_key: key }),
       });
       if (res.ok) {
-        localStorage.setItem("hasGeminiKey", "true");
+        if (new URLSearchParams(window.location.search).get("byok") === "required") {
+          router.replace("/agent");
+        }
         setShowByok(false);
       } else {
         alert("Failed to save key. Please try again.");

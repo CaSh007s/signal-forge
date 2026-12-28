@@ -199,7 +199,7 @@ function ReportCard({
   onDelete: (e: React.MouseEvent) => void;
 }) {
   const router = useRouter();
-  const score = report.sentiment_score || 50;
+  const score = report.sentiment_score ?? 50;
 
   return (
     <motion.div

@@ -107,13 +107,13 @@ export default function ReportClient() {
         alert(
           "API Key invalid or exhausted. Please return to the Agent page to provide a new key.",
         );
-        router.push("/agent");
+        router.push("/agent?byok=required");
         return;
       }
 
       if (res.status === 429) {
         alert(
-          "Daily Limit Exceeded: You have reached your maximum of 3 Agent reports per day to preserve free tier limits.",
+          "Gemini usage limit reached. Please try again later.",
         );
         return;
       }

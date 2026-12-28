@@ -1,9 +1,12 @@
+import logging
+import re
 from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from typing import Any, List, Dict, Optional
 from app.agent.graph import app as agent_app
 from app.services.finance import get_stock_history
+from app.services.analysis import parse_report, response_text
 from app.services.cache import CacheService
 from app import schemas, models
 from app.db import get_db
@@ -12,6 +15,7 @@ from app.services.finance import convert_chart_data
 from app.services.gemini_resolver import resolve_gemini_key
 from langchain_google_genai import ChatGoogleGenerativeAI
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # --- Request Models ---
@@ -27,17 +31,15 @@ class AnalysisResponse(BaseModel):
     sentiment_score: Optional[int] = None
 
 # --- Helpers ---
-def parse_agent_response(content: Any) -> str:
-    if isinstance(content, str): return content
-    if isinstance(content, list):
-        text_parts = []
-        for block in content:
-            if isinstance(block, dict) and block.get("type") == "text":
-                text_parts.append(block.get("text", ""))
-            elif hasattr(block, "text"):
-                text_parts.append(block.text)
-        return "\n".join(text_parts)
-    return str(content)
+def provider_error(error: Exception) -> HTTPException:
+    message = str(error).lower()
+    if any(marker in message for marker in ("api_key_invalid", "api key not valid", "invalid api key")):
+        return HTTPException(status_code=428, detail="Invalid Gemini key. Please provide a new API key.")
+    if getattr(error, "code", None) == 429 or "resource_exhausted" in message or "quota exceeded" in message:
+        return HTTPException(status_code=429, detail="Gemini usage limit reached. Please try again later.")
+    logger.warning("Analysis provider failed (%s)", type(error).__name__)
+    return HTTPException(status_code=500, detail="Analysis failed. Please try again.")
+
 
 def resolve_ticker(query: str, api_key: str) -> str:
     """Uses Gemini to identify the exact stock ticker or return INVALID for gibberish."""
@@ -46,10 +48,14 @@ def resolve_ticker(query: str, api_key: str) -> str:
         llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", api_key=api_key, temperature=0.0)
         prompt = f"The user entered: '{query}'. Reply with ONLY the official, currently active stock ticker symbol (e.g., AAPL). For Indian stocks, append .NS or .BO (e.g., RELIANCE.NS, TATAMOTORS.NS). Be aware of recent corporate name changes (e.g., if they ask for Zomato, return ETERNAL.NS). If the company is not publicly traded, delisted, or the query is gibberish/irrelevant, reply with ONLY the exact word 'INVALID'. Do not include any other text."
         res = llm.invoke(prompt)
-        return res.content.strip().upper()
-    except Exception as e:
-        print(f"Ticker resolution failed: {e}")
-        return "INVALID"
+    except Exception as error:
+        raise provider_error(error) from None
+
+    ticker = response_text(res.content).upper()
+    if not re.fullmatch(r"[A-Z0-9]+(?:[.&-][A-Z0-9]+)*", ticker):
+        raise HTTPException(status_code=500, detail="Could not resolve the ticker. Please try again.")
+    return ticker
+
 
 # --- Endpoints ---
 
@@ -60,13 +66,16 @@ async def analyze_company(
     current_user: models.User = Depends(get_current_user)
 ):
     try:
-        # 1. Resolve User API Key First
+        query = request.query.strip()
+        if not query:
+            raise HTTPException(status_code=400, detail="Enter a company name or ticker.")
+
         api_key = resolve_gemini_key(current_user)
         if not api_key:
             raise HTTPException(status_code=428, detail="Bring Your Own Key (BYOK) required.")
 
         # 2. Extract Official Ticker via LLM
-        query_key = resolve_ticker(request.query, api_key)
+        query_key = resolve_ticker(query, api_key)
         
         if query_key == "INVALID":
             raise HTTPException(status_code=400, detail="Could not identify a publicly traded company from that query.")
@@ -82,64 +91,23 @@ async def analyze_company(
         else:
             print(f"🔄 FORCING REGENERATION: {query_key}")
 
-        # 3.5 CHECK API LIMITS
-        from app.services.gemini_resolver import is_admin_email
-        daily_usage = CacheService.get_daily_usage(current_user.id)
-        if daily_usage >= 3 and not is_admin_email(current_user.email):
-            print(f"🛑 RATE LIMIT BLOCKED FOR USER: {current_user.id}")
-            raise HTTPException(status_code=429, detail="You have reached your 3 reports per day limit.")
-
-        print(f"🐢 CACHE MISS: {query_key} -> Running Agent...")
-
-        # 4. RUN AGENT (Slow Path)
+        # Both personal keys and the admin server key are exempt from app quotas.
         global_curr = getattr(current_user, "global_currency", "USD")
         initial_state = {
             "messages": [("user", f"Analyze this company/ticker: {query_key}")], 
             "api_key": api_key,
             "global_currency": global_curr
         }
-        result = await agent_app.ainvoke(initial_state)
-        raw_content = result["messages"][-1].content
-        report_text_raw = parse_agent_response(raw_content)
-        
-        import json
-        import re
-        
-        sentiment_score = 50
-        report_text = report_text_raw
-
         try:
-            cleaned = report_text_raw.strip()
-            if cleaned.startswith("```json"):
-                cleaned = cleaned[7:-3].strip()
-            elif cleaned.startswith("```"):
-                cleaned = cleaned[3:-3].strip()
-                
-            start_idx = cleaned.find("{")
-            end_idx = cleaned.rfind("}")
-            
-            if start_idx != -1 and end_idx != -1:
-                cleaned = cleaned[start_idx:end_idx+1]
-                
-            try:
-                parsed = json.loads(cleaned)
-                sentiment_score = parsed.get("score", 50)
-                report_text = parsed.get("markdown", report_text_raw)
-            except json.JSONDecodeError:
-                # Fallback: LLM generated invalid JSON (likely unescaped newlines in markdown string)
-                print(f"Native JSON parse failed. Engaging Regex Regex Extraction Fallback.")
-                score_match = re.search(r'"score"\s*:\s*(\d+)', cleaned)
-                if score_match:
-                    sentiment_score = int(score_match.group(1))
-                
-                markdown_match = re.search(r'"markdown"\s*:\s*"(.*)"\s*\}\s*$', cleaned, re.DOTALL)
-                if markdown_match:
-                    extracted_text = markdown_match.group(1)
-                    # Replace escaped quotes back to normal quotes if LLM attempted partial escaping
-                    report_text = extracted_text.replace('\\"', '"')
-        except Exception as parse_e:
-            print(f"Total failure parsing report: {parse_e}")
-        
+            result = await agent_app.ainvoke(initial_state)
+        except Exception as error:
+            raise provider_error(error) from None
+
+        messages = result.get("messages")
+        if not messages or getattr(messages[-1], "tool_calls", None):
+            raise HTTPException(status_code=500, detail="The agent returned no final report.")
+        report_text, sentiment_score = parse_report(messages[-1].content)
+
         # 5. FETCH VISUALS
         try:
             chart_data = get_stock_history(query_key, global_curr)
@@ -170,9 +138,6 @@ async def analyze_company(
         db.commit()
         db.refresh(db_report)
         
-        # 6.5 INCREMENT DAILY LIMIT AFTER SUCCESS
-        CacheService.increment_daily_usage(current_user.id)
-
         # 7. CONSTRUCT RESPONSE
         response_data = {
             "id": db_report.id,
@@ -187,24 +152,12 @@ async def analyze_company(
 
         return response_data
 
-    except HTTPException as http_exc:
-        # Re-raise the HTTP exception specifically so the 428 bypasses the generic catch
-        raise http_exc
-    except Exception as e:
-        error_str = str(e).lower()
-        print(f"Error in analysis: {error_str}")
-        
-        # Check for invalid key, quota exhaustion, or other generative AI auth errors
-        if any(keyword in error_str for keyword in [
-            "api key not valid", "api_key_invalid", "quota", "429", "exhausted", "403", "401"
-        ]):
-            # The saved key was invalid or exhausted. Delete it so the user is prompted again.
-            from app.services.supabase_client import delete_user_gemini_key
-            if hasattr(current_user, "supabase_uid") and current_user.supabase_uid:
-                delete_user_gemini_key(current_user.supabase_uid)
-            raise HTTPException(status_code=428, detail="Key invalid or exhausted. Please provide a new API key.")
-            
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as error:
+        logger.error("Analysis failed (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Analysis failed. Please try again.") from None
+
 
 @router.get("/reports", response_model=List[schemas.ReportResponse])
 def get_user_reports(

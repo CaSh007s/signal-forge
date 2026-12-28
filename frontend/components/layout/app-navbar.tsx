@@ -6,7 +6,7 @@ import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { User, LogOut, Settings, ChevronDown } from "lucide-react";
 import { useSidebar } from "@/context/sidebar-context";
-import { supabase } from "@/lib/supabase";
+import { signOutAndClearKey } from "@/lib/auth";
 import Image from "next/image";
 import { useUser } from "@/context/user-context";
 
@@ -31,16 +31,14 @@ export function AppNavbar() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // ✅ FIX: Real Logout + Redirect to Landing Page
   const handleLogout = async () => {
-    // 1. Kill the Supabase session
-    await supabase.auth.signOut();
-
-    // 2. Clear any leftover local state
-    localStorage.removeItem("token");
-
-    // 3. Return to the Public World (Landing Page)
-    router.push("/");
+    try {
+      await signOutAndClearKey();
+      localStorage.removeItem("token");
+      router.push("/");
+    } catch {
+      alert("Sign out failed. Please try again.");
+    }
   };
 
   return (

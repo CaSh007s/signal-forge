@@ -22,7 +22,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/lib/supabase";
 import { useUser } from "@/context/user-context";
-import { getToken } from "@/lib/auth";
+import { API_URL, getToken, signOutAndClearKey } from "@/lib/auth";
+import { downloadArchive } from "@/lib/archive";
 import { User as SupabaseUser } from "@supabase/supabase-js";
 import Image from "next/image";
 import QRCode from "qrcode";
@@ -573,7 +574,6 @@ function DataSection({ user }: { user: SupabaseUser }) {
   const [loadingDelete, setLoadingDelete] = useState(false);
   const [loadingExport, setLoadingExport] = useState(false);
   const [loadingPurge, setLoadingPurge] = useState(false);
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
   const handlePurge = async () => {
     if (
@@ -593,7 +593,7 @@ function DataSection({ user }: { user: SupabaseUser }) {
       });
       if (!res.ok) throw new Error("Failed to purge data");
       localStorage.removeItem("hasGeminiKey");
-      alert("All intelligence configurations and cache have been purged.");
+      alert("Saved reports and API keys have been removed.");
     } catch (error) {
       alert((error as Error).message);
     } finally {
@@ -603,26 +603,13 @@ function DataSection({ user }: { user: SupabaseUser }) {
 
   const handleExport = async () => {
     setLoadingExport(true);
-    const exportData = {
-      identity: {
-        id: user.id,
-        email: user.email,
-        metadata: user.user_metadata,
-        created_at: user.created_at,
-      },
-      archive: "No active reports found in session context.",
-      timestamp: new Date().toISOString(),
-    };
-    const jsonString = JSON.stringify(exportData, null, 2);
-    const blob = new Blob([jsonString], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `signalforge_archive_${user.id.slice(0, 8)}.json`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => setLoadingExport(false), 800);
+    try {
+      await downloadArchive(user.id);
+    } catch {
+      alert("Could not export your archive. Please try again.");
+    } finally {
+      setLoadingExport(false);
+    }
   };
 
   const handleDelete = async () => {
@@ -646,7 +633,7 @@ function DataSection({ user }: { user: SupabaseUser }) {
       });
       if (updateError) throw updateError;
 
-      await supabase.auth.signOut();
+      await signOutAndClearKey();
       router.push("/");
       alert("Workspace scheduled for deletion. You have 7 days to recover.");
     } catch (error) {

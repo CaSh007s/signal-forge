@@ -1,14 +1,15 @@
 import os
+import math
 import requests
 from datetime import datetime, timedelta
 from app.services.cache import CacheService
 
-def get_conversion_rate(base: str, target: str) -> float:
+def get_conversion_rate(base: str, target: str) -> float | None:
     if base == target: return 1.0
     
     cache_key = f"forex:{base}:{target}"
     cached_rate = CacheService.get(cache_key)
-    if cached_rate:
+    if isinstance(cached_rate, (float, int)) and math.isfinite(cached_rate) and cached_rate > 0:
         return float(cached_rate)
 
     try:
@@ -17,13 +18,15 @@ def get_conversion_rate(base: str, target: str) -> float:
         hist = yf.Ticker(pair).history(period="1d")
         if not hist.empty:
             rate = float(hist['Close'].iloc[-1])
+            if not math.isfinite(rate) or rate <= 0:
+                return None
             # Cache the rate for 24 hours (86400 seconds) to avoid API limits
             CacheService.set(cache_key, rate, expire_seconds=86400)
             return rate
     except Exception as e:
         print(f"Forex error {base}->{target}: {e}")
     
-    return 1.0
+    return None
 
 def convert_chart_data(chart_data: dict, target_currency: str) -> dict:
     """Converts a chart_data dictionary to a new target_currency."""
@@ -33,10 +36,8 @@ def convert_chart_data(chart_data: dict, target_currency: str) -> dict:
     base_currency = chart_data.get("currency", "USD")
     rate = get_conversion_rate(base_currency, target_currency)
     
-    if rate == 1.0 and base_currency != target_currency:
-        # If conversion fails and returns 1.0 but currencies are different, 
-        # we might want to log it or handle it, but for now we just return the original.
-        pass
+    if rate is None:
+        return chart_data
         
     new_history = []
     for item in chart_data.get("history", []):
@@ -142,17 +143,11 @@ def get_stock_history(query: str, target_currency: str = "USD", timeframe: str =
                     "price": round(bar['c'], 2)
                 })
 
-        # 3. Apply Multiplier
-        rate = get_conversion_rate(base_currency, target_currency)
-        if rate != 1.0:
-            for item in data:
-                item["price"] = round(item["price"] * rate, 2)
-                
-        return {
+        return convert_chart_data({
             "symbol": ticker_symbol,
-            "currency": target_currency,
+            "currency": base_currency,
             "history": data
-        }
+        }, target_currency)
 
     except Exception as e:
         print(f"Error fetching stock data from Alpaca: {e}")
