@@ -2,7 +2,7 @@
 
 ## Checkpoint
 
-Session 2 · **Phase 1 complete**. Current task is to await explicit Phase 2 approval. HEAD matches the Phase 0 baseline. The working tree contains the Phase 1 edits, this tracker and the pre-existing untracked editor settings.
+Session 3 · **Phase 2 complete**. Awaiting explicit Phase 3 approval. The clean incoming working tree was at `90171ffa0a18fea9fba4ce950f4c36d8eca9a093`. That commit contains the Phase 1 changes, tracker and previously untracked editor settings. The Phase 2 working changes are limited to this tracker and the manual agent script.
 
 Baseline: `main` at `038859379a4b3d7c3945197a05199e394b0c3fa7` (same as local `origin/main`). Initial `git status --short --branch --untracked-files=all` showed only untracked `.vscode/settings.json`. No tracked diff. No earlier tracker or session to reconcile.
 
@@ -68,10 +68,10 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 | --- | --- | --- | --- | --- |
 | SF-001 | High | Confirmed | `backend/app/api/endpoints.py::analyze_company` caches the full response, including the owner's row ID, under a ticker-only key. A hit bypasses owner-specific persistence and currency selection. `AgentClient.tsx` opens that ID, while `get_report` filters by owner. A second user can receive the wrong ID, report and currency, then encounter a 404. | Phases 5/7/8. Isolate owner-specific responses and preserve quota semantics. Test two synthetic owners, currencies, repeated requests, regeneration and invalidation without clearing existing caches. |
 | SF-002 | High | Confirmed | `backend/app/main.py::lifespan` prints the full Redis URL on successful limiter initialization. Credential-bearing URLs would be written to logs. | Phase 8 with Phase 3 configuration review. Omit connection details and check captured logs with synthetic values on success and failure. |
-| SF-003 | Medium | Confirmed | `backend/app/main.py` registers both `api/endpoints.py` and `api/reports.py` for GET and DELETE `/api/reports/{report_id}`. Implementations differ in ownership errors, currency conversion, cache invalidation and delete response. Collection routes also differ by trailing slash and pagination. | Phases 2/5. Characterize dispatch, OpenAPI and callers before changing handlers. Preserve create/list behavior and obtain approval for contract changes. |
+| SF-003 | Medium | Confirmed | `backend/app/main.py` registers `api/endpoints.py` before `api/reports.py`. Both declare GET and DELETE `/api/reports/{report_id}`. Earlier handlers win dispatch. FastAPI's schema builder can overwrite their method entries with the later handlers. See Phase 2 evidence below. | Phase 5. Preserve runtime behavior and retain both collection variants. Align the schema with dispatch after approval for public schema changes and a local framework check. |
 | SF-004 | Medium | Confirmed | `frontend/app/(app)/dashboard/DashboardClient.tsx::handleDelete` removes a row before checking the token, ignores HTTP status and never restores it on failure. UI and persisted archive can diverge. | Phases 6/7. Reconcile failed deletions. Check missing token, network failure, non-2xx and success using mocks. |
 | SF-005 | Medium | Confirmed | `frontend/app/(app)/settings/page.tsx::handleExport` always writes an empty-archive message and includes all user metadata. No reports are fetched. `services/supabase_client.py` stores encrypted key material in that metadata. | Phases 4/8. Confirm intended export fields before editing. Check empty and populated archives and exclusion of private metadata using fixtures. |
-| SF-006 | Medium | Confirmed | `backend/test_agent.py` imports `app_graph` but `backend/app/agent/graph.py` exports `app`. The script supplies company/ticker without the messages read by `agent_node` and expects a report field instead of the graph's message output. | Phases 1/2. Establish the script's role before changing it. Validate imports and state shape offline with a fake model. |
+| SF-006 | Medium | Verified | `backend/test_agent.py` imported the missing `app_graph` symbol, sent obsolete company/ticker fields and expected a report field. The script now uses the actual graph export, a typed message state and the final message from streamed agent updates. | Phase 2. Offline fake-graph verification passed. Live LangGraph/provider execution remains pending. |
 | SF-007 | Low | Confirmed | `README.md` badge and stack table describe Next.js 14 while `frontend/package.json` declares ^16.1.6. | Phase 3. Align documentation to the confirmed supported version if approved. No dependency change implied. |
 
 ### Pending decisions and blockers
@@ -81,6 +81,7 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 | SF-009 | Pending | Phases 4/7. README describes BYOK bypassing daily limits. `analyze_company` exempts admin emails and checks three daily generations for other users on cache misses. `AgentClient.tsx` also attempts key deletion on unload. Clarify quota rules and intended key lifetime before changing either. |
 | SF-010 | Blocked | Phase 3. Establish an approved pnpm/uv environment for repeatable checks. TypeScript and Next executables unavailable. The backend tracks a requirements manifest but lacks a uv project manifest. Do not migrate packaging or install tools during baseline work. |
 | SF-011 | Pending | Phase 8. Phase 1 found no current checked-in text references to `backend/sql_app.db` or `dump.rdb`. Their Git addition history points to early auth and autosave work. Contents, ownership, retention and deployed use remain unknown. Both files were retained without opening them. |
+| SF-015 | Confirmed | Low · Phase 6. The OAuth callback redirects failed exchanges to `/auth/signin?error=auth_code_error`, but the sign-in page only reads `mfa_required` and never displays the callback error. Keep the route and defer the user-facing message to the UI error-state review. |
 
 ### Phase 1 removals
 
@@ -95,7 +96,7 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 
 - [x] **0 — Baseline.** Map code and flows, capture evidence and limitations, establish this checkpoint.
 - [x] **1 — Dead code and legacy files.** Removed disconnected research and auth code plus orphaned assets. Retained the manual agent script for Phase 2 and deferred data retention to Phase 8.
-- [ ] **2 — References and routing.** Use Phase 1 reachability. Check links, auth redirects, callback, dynamic routes, imports and API paths including SF-003 and SF-006.
+- [x] **2 — References and routing.** Checked local navigation, callback, dynamic report routes, API paths and aliases. Repaired SF-006. Characterized SF-003 and deferred the public schema decision. Logged SF-015 for Phase 6.
 - [ ] **3 — Dependencies and configuration.** Address SF-010 and SF-007. Map root/frontend declarations, Python packaging, environment names, provider requirements, origins and deployment assumptions. Restore safe verification prerequisites before runtime changes.
 - [ ] **4 — Business logic.** Check query validation, ticker resolution, model response parsing, sentiment, regeneration, BYOK/limits, currency, export and error handling. Resolve SF-005/009 product questions first.
 - [ ] **5 — API and data integrity.** Compare mounted contracts with callers, ownership, report persistence, transactions and read-time conversion writes. Establish isolated checks for SF-001/003 before cache changes.
@@ -120,3 +121,26 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 - `git show HEAD:frontend/lib/auth.ts | sed -n '1,6p' | cmp - frontend/lib/auth.ts`, `pnpm --dir frontend exec node --check lib/auth.ts` and `git diff --check` exited 0. Verified in the Phase 1 table refers to source reachability and preservation checks. Frontend type-check still blocked with command `tsc` not found (exit 254). Runtime and build coverage remain pending.
 - `backend/test_agent.py` is a directly runnable manual script despite having no checked-in callers. Retained it while SF-006 remains open. Preserve mounted report and auth routes. Runtime regression risks are optional external static URL consumers and coverage gaps in the research and authentication flows.
 - **Next** — Wait for explicit Phase 2 approval. After the resume checks, start SF-003. Compare router registration order in `backend/app/main.py`, overlapping decorators in `api/endpoints.py` and `api/reports.py`, and the retained frontend report callers. Record the dispatch and API schema differences with isolated verification where possible. Preserve behavior until any needed contract change is approved. Stop at the next Phase 2 checkpoint or phase boundary.
+
+## Session 3 handoff
+
+### SF-003 routing evidence
+
+| Method and path | First registered handler and runtime behavior inferred from route order | Later handler and schema impact inferred from upstream code |
+| --- | --- | --- |
+| GET `/api/reports/{report_id}` | `endpoints.get_report` filters by owner and returns 404 for a missing or inaccessible record. Converts chart currency when needed. Called by `ReportClient`. | `reports.read_report` declares the same success model with a different operation ID and tag. Its implementation has a separate ownership error and no conversion. |
+| DELETE `/api/reports/{report_id}` | `endpoints.delete_report` looks up by owner, invalidates the ticker report cache and returns 200 with JSON. Called by `DashboardClient`. | `reports.delete_report` declares 204 with no response body. Its implementation has a separate ownership error and no cache invalidation. |
+
+Source-based inference follows [Starlette route priority](https://starlette.dev/routing/#route-priority) and [FastAPI’s OpenAPI builder](https://github.com/fastapi/fastapi/blob/master/fastapi/openapi/utils.py), which updates a path's method entries as it iterates. The deployed dependency version and schema were not queried. The two collection URLs are distinct. `GET /api/reports` is the dashboard's list endpoint. `GET /api/reports/` has pagination and `POST /api/reports/` supports creation. Phase 5 should confirm dispatch and schema with an isolated FastAPI app and seek specific approval before changing the published operation IDs or response declarations. Test owner-scoped 404s, currency conversion, delete status/body and cache invalidation with fixtures.
+
+### Changes and verification
+
+- Updated `backend/test_agent.py` to keep its normal `uv run`/Python script entry point and stream mode while passing a `HumanMessage` and displaying the final report preview. Imports live inside `run_test` so test discovery can import the module without loading provider code. No application routes, links, files or providers were removed.
+- `uv run --no-project --no-cache --offline --no-python-downloads --python 3.11 python -IB` ran three focused inline checks. The source AST check found 13 distinct mounted method/path pairs, exactly the two expected duplicates and 15 existing frontend alias targets. The navigation check resolved eight local targets, the OAuth callback and all six tracked README screenshot paths, and confirmed the README fragment IDs. The changed script and graph compiled in memory.
+- The same uv invocation with `runpy.run_path` and stubbed graph/message imports verified the script's main entry point, TSLA message, streamed node logs and final preview. A second fixture verified that an empty stream raises an error. This covers the script contract without contacting providers. It does not verify live LangGraph behavior.
+- The local FastAPI preflight using `python -IB -c 'import fastapi, starlette; print(fastapi.__version__, starlette.__version__)'` under the same uv flags failed with `ModuleNotFoundError: No module named 'fastapi'`. Actual OpenAPI generation and request dispatch remain unverified. No dependency installation, hosted calls or browser checks performed.
+- `git diff --check` passed. Working-tree changes are this tracker and `backend/test_agent.py`. No commits, pushes or deployments. The editor settings file was already committed when this session began.
+
+### Next session
+
+Wait for explicit Phase 3 approval. Then compare HEAD and the working tree against the Session 3 checkpoint and start SF-010. Inspect the tracked root/frontend dependency manifests and backend packaging metadata, identify the minimal pnpm/uv setup for reproducible checks, and document configuration names without opening environment or lock files. Keep SF-003 queued for Phase 5 and SF-015 for Phase 6. Phase 3 ends at its next checkpoint or phase boundary.
