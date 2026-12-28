@@ -29,38 +29,3 @@ def read_reports(
     current_user: models.User = Depends(auth_utils.get_current_user)
 ):
     return db.query(models.Report).filter(models.Report.owner_id == current_user.id).order_by(models.Report.created_at.desc()).offset(skip).limit(limit).all()
-
-# 3. GET SINGLE REPORT
-@router.get("/{report_id}", response_model=schemas.ReportResponse)
-def read_report(
-    report_id: int, 
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(auth_utils.get_current_user)
-):
-    report = db.query(models.Report).filter(models.Report.id == report_id).first()
-    if report is None:
-        raise HTTPException(status_code=404, detail="Report not found")
-    
-    if report.owner_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized to access this report")
-        
-    return report
-
-# 4. DELETE REPORT
-@router.delete("/{report_id}", status_code=204)
-def delete_report(
-    report_id: int,
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(auth_utils.get_current_user)
-):
-    report = db.query(models.Report).filter(models.Report.id == report_id).first()
-    
-    if not report:
-        raise HTTPException(status_code=404, detail="Report not found")
-        
-    if report.owner_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Not authorized to delete this report")
-        
-    db.delete(report)
-    db.commit()
-    return

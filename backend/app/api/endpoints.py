@@ -1,13 +1,15 @@
+import hashlib
+import json
 import logging
 import re
 from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
-from typing import Any, List, Dict, Optional
+from typing import Any, List, Dict, Literal, Optional
 from app.agent.graph import app as agent_app
 from app.services.finance import get_stock_history
 from app.services.analysis import parse_report, response_text
-from app.services.cache import CacheService
+from app.services.cache import CacheService, report_cache_key
 from app import schemas, models
 from app.db import get_db
 from app.auth_utils import get_current_user
@@ -30,7 +32,44 @@ class AnalysisResponse(BaseModel):
     chart_data: Optional[Dict[str, Any]] = None
     sentiment_score: Optional[int] = None
 
-# --- Helpers ---
+class ReportDeletion(BaseModel):
+    status: Literal["deleted"]
+    id: int
+
+
+def analysis_marker(response: AnalysisResponse, currency: str) -> str:
+    # Redis records freshness only. A stale marker cannot supply a deleted or replaced report.
+    snapshot = json.dumps([currency, response.model_dump()], sort_keys=True)
+    return hashlib.sha256(snapshot.encode()).hexdigest()
+
+
+def saved_analysis(db: Session, owner_id: int, ticker: str) -> models.Report | None:
+    return db.query(models.Report).filter(
+        models.Report.owner_id == owner_id,
+        models.Report.company_name == ticker,
+    ).first()
+
+
+def cached_analysis(
+    db: Session, owner_id: int, ticker: str, currency: str
+) -> AnalysisResponse | None:
+    marker = CacheService.get(report_cache_key(owner_id, ticker))
+    if not marker:
+        return None
+    saved = saved_analysis(db, owner_id, ticker)
+    if not saved:
+        return None
+    response = AnalysisResponse.model_validate(saved, from_attributes=True)
+    return response if marker == analysis_marker(response, currency) else None
+
+
+def report_for_currency(report: models.Report, currency: str) -> schemas.ReportResponse:
+    response = schemas.ReportResponse.model_validate(report)
+    if response.chart_data:
+        response.chart_data = convert_chart_data(response.chart_data, currency)
+    return response
+
+
 def provider_error(error: Exception) -> HTTPException:
     message = str(error).lower()
     if any(marker in message for marker in ("api_key_invalid", "api key not valid", "invalid api key")):
@@ -80,19 +119,13 @@ async def analyze_company(
         if query_key == "INVALID":
             raise HTTPException(status_code=400, detail="Could not identify a publicly traded company from that query.")
             
-        cache_key = f"report:{query_key}"
-
-        # 3. CHECK CACHE (Fast Path)
-        if not request.force_regenerate:
-            cached_data = CacheService.get(cache_key)
-            if cached_data:
-                print(f"⚡ CACHE HIT: {query_key}")
-                return cached_data
-        else:
-            print(f"🔄 FORCING REGENERATION: {query_key}")
-
-        # Both personal keys and the admin server key are exempt from app quotas.
+        owner_id = current_user.id
         global_curr = getattr(current_user, "global_currency", "USD")
+        if not request.force_regenerate:
+            cached = cached_analysis(db, owner_id, query_key, global_curr)
+            if cached:
+                return cached
+
         initial_state = {
             "messages": [("user", f"Analyze this company/ticker: {query_key}")], 
             "api_key": api_key,
@@ -115,12 +148,7 @@ async def analyze_company(
             print(f"Chart fetch error: {e}")
             chart_data = None
 
-        # 6. SAVE TO DATABASE (Persistent Memory)
-        db_report = db.query(models.Report).filter(
-            models.Report.company_name == query_key,
-            models.Report.owner_id == current_user.id
-        ).first()
-
+        db_report = saved_analysis(db, owner_id, query_key)
         if db_report:
             db_report.report_content = report_text
             db_report.chart_data = chart_data
@@ -135,26 +163,23 @@ async def analyze_company(
             )
             db.add(db_report)
             
+        db.flush()
+        response = AnalysisResponse(
+            id=db_report.id,
+            company_name=query_key,
+            report_content=report_text,
+            chart_data=chart_data,
+            sentiment_score=sentiment_score,
+        )
+        marker = analysis_marker(response, global_curr)
         db.commit()
-        db.refresh(db_report)
-        
-        # 7. CONSTRUCT RESPONSE
-        response_data = {
-            "id": db_report.id,
-            "company_name": query_key,
-            "report_content": report_text,
-            "chart_data": chart_data,
-            "sentiment_score": sentiment_score
-        }
-
-        # 8. SAVE TO CACHE (12 Hour TTL)
-        CacheService.set(cache_key, response_data, expire_seconds=43200)
-
-        return response_data
+        CacheService.set(report_cache_key(owner_id, query_key), marker, expire_seconds=43200)
+        return response
 
     except HTTPException:
         raise
     except Exception as error:
+        db.rollback()
         logger.error("Analysis failed (%s)", type(error).__name__)
         raise HTTPException(status_code=500, detail="Analysis failed. Please try again.") from None
 
@@ -167,17 +192,11 @@ def get_user_reports(
     """Fetch all reports generated by the logged-in user."""
     reports = db.query(models.Report).filter(models.Report.owner_id == current_user.id).order_by(models.Report.created_at.desc()).all()
     
-    # Process chart data conversions based on user's current preferences
     user_currency = getattr(current_user, "global_currency", "USD")
-    for report in reports:
-        if report.chart_data and report.chart_data.get("currency") != user_currency:
-            converted = convert_chart_data(report.chart_data, user_currency)
-            # Update DB (optional, but good for subsequent reads and dashboard performance)
-            report.chart_data = converted
-            db.commit()
-    return reports
+    return [report_for_currency(report, user_currency) for report in reports]
 
-@router.delete("/reports/{report_id}")
+
+@router.delete("/reports/{report_id}", response_model=ReportDeletion)
 def delete_report(
     report_id: int,
     db: Session = Depends(get_db),
@@ -188,11 +207,10 @@ def delete_report(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     
-    # Clean up the Redis Cache so it forces a fresh regeneration next time
-    CacheService.delete(f"report:{report.company_name}")
-    
+    cache_key = report_cache_key(current_user.id, report.company_name)
     db.delete(report)
     db.commit()
+    CacheService.delete(cache_key)
     return {"status": "deleted", "id": report_id}
 
 @router.get("/reports/{report_id}", response_model=schemas.ReportResponse)
@@ -211,12 +229,8 @@ def get_report(
         raise HTTPException(status_code=404, detail="Report not found")
         
     user_currency = getattr(current_user, "global_currency", "USD")
-    if report.chart_data and report.chart_data.get("currency") != user_currency:
-        converted = convert_chart_data(report.chart_data, user_currency)
-        report.chart_data = converted
-        db.commit()
-        
-    return report
+    return report_for_currency(report, user_currency)
+
 
 @router.get("/reports/{report_id}/chart", response_model=Dict[str, Any])
 def get_report_chart(

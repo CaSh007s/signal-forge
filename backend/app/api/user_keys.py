@@ -3,7 +3,8 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.db import get_db
 from app.auth_utils import get_current_user
-from app.models import User
+from app.models import Report, User
+from app.services.cache import CacheService, report_cache_key
 from app.services.supabase_client import set_user_gemini_key, delete_user_gemini_key
 from app.services.encryption import encrypt_key
 from app.services.gemini_resolver import resolve_gemini_key
@@ -55,9 +56,10 @@ def purge_user_data(db: Session = Depends(get_db), current_user: User = Depends(
         if not delete_user_gemini_key(current_user.supabase_uid):
             raise HTTPException(status_code=500, detail="Failed to remove the saved key.")
         
-    # 2. Delete all models.Report for this user
-    from app.models import Report
-    db.query(Report).filter(Report.owner_id == current_user.id).delete()
+    reports = db.query(Report).filter(Report.owner_id == current_user.id)
+    keys = [report_cache_key(current_user.id, ticker)
+            for (ticker,) in reports.with_entities(Report.company_name).distinct()]
+    reports.delete()
     db.commit()
-    
+    CacheService.delete(*keys)
     return {"status": "purged"}

@@ -2,7 +2,7 @@
 
 ## Checkpoint
 
-Session 5 · **Phase 4 complete**. Awaiting explicit Phase 5 approval. Clean incoming HEAD `bd7551aa95dde505ea07ab59402d0f053c016fc6` included the Phase 3 changes. Session 5 edits are local and uncommitted.
+Session 6 · **Phase 5 complete**. Awaiting explicit Phase 6 approval. Clean incoming HEAD `181f6180d2c571b198a30ca532c7c5e430d8de5f` contained Phase 4. The Phase 5 working changes are listed in the Session 6 handoff.
 
 Baseline: `main` at `038859379a4b3d7c3945197a05199e394b0c3fa7` (same as local `origin/main`). Initial `git status --short --branch --untracked-files=all` showed only untracked `.vscode/settings.json`. No tracked diff. No earlier tracker or session to reconcile.
 
@@ -30,7 +30,7 @@ Signal Forge turns a company query into a market research memo, sentiment score 
 - **Web** — `frontend/package.json` declares Next.js ^16.1.6 App Router, React 19.2.3, TypeScript 5, Tailwind 4, Radix, Framer Motion, next-themes, Recharts and Supabase JS/SSR. Strict TS uses `@/*` from the frontend root. `frontend/app/layout.tsx` supplies typography, dark default theme, preferences and auth dialog state. `(app)/layout.tsx` adds user/sidebar contexts and navigation. Dashboard, agent and report pages delegate to client components. Root `package.json` has separate dependencies and no scripts.
 - **Auth** — Landing at `/`, `/auth/signup`, `/auth/signin` with password/OAuth and MFA, then `/auth/callback` exchanges a code for cookies and defaults to `/dashboard`. `frontend/context/user-context.tsx` observes session and MFA state. `frontend/lib/auth.ts` reads the session token for bearer requests to the API configured by `NEXT_PUBLIC_API_URL`.
 - **API and storage** — Python pin 3.11.12. `backend/app/main.py` mounts FastAPI routers, configures CORS and exposes `/` and `/health`. Startup creates SQLAlchemy tables and initializes a Redis limiter. `db.py` requires `DATABASE_URL` and handles SQLite options. README describes Supabase/PostgreSQL. `models.py` links User to Report by owner ID. `schemas.py` defines Pydantic contracts. `auth_utils.get_current_user` checks Supabase JWTs, finds or creates users by email and attaches subject and currency. Separate password routes under `/api/auth` are mounted.
-- **Research** — `/agent` checks key status, prompts for a Gemini key as needed and posts to `/api/analyze`. `backend/app/api/user_keys.py` and `services/{gemini_resolver,encryption,supabase_client}.py` handle admin fallback and Fernet-encrypted keys in Supabase user metadata. `api/endpoints.py` resolves the ticker via Gemini, checks Redis unless regenerating and uses provider quota feedback. `agent/graph.py` loops between Gemini 2.5 Flash and LangGraph tools for yfinance and Tavily. The handler parses score/Markdown, gets chart data, updates or inserts an owner/ticker report and caches the response for 12 hours.
+- **Research** — `/agent` checks key status, prompts for a Gemini key as needed and posts to `/api/analyze`. `backend/app/api/user_keys.py` and `services/{gemini_resolver,encryption,supabase_client}.py` handle admin fallback and Fernet-encrypted keys in Supabase user metadata. `api/endpoints.py` resolves the ticker via Gemini, checks Redis unless regenerating and uses provider quota feedback. `agent/graph.py` loops between Gemini 2.5 Flash and LangGraph tools for yfinance and Tavily. The handler parses score/Markdown, gets chart data, updates or inserts an owner/ticker report and caches a freshness marker for 12 hours. A hit reuses the matching SQL report.
 - **Archive and settings** — `/dashboard` lists, filters and deletes reports. `/reports/[id]` loads an owner-scoped report, changes chart timeframe, regenerates and exports PDF. `services/finance.py` handles history and currency conversion. `/settings` covers profile, currency, password, TOTP, JSON export and purge. Browser storage includes the sidebar pin. The agent checks key status on mount. Supabase metadata, SQL reports and the Redis cache have separate lifetimes.
 
 ## Phase 0 baseline
@@ -66,9 +66,9 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 
 | ID | Severity | Status | Evidence and root cause | Proposed action and regression check |
 | --- | --- | --- | --- | --- |
-| SF-001 | High | Confirmed | `backend/app/api/endpoints.py::analyze_company` caches the full response, including the owner's row ID, under a ticker-only key. A hit bypasses owner-specific persistence and currency selection. `AgentClient.tsx` opens that ID, while `get_report` filters by owner. A second user can receive the wrong ID, report and currency, then encounter a 404. | Phases 5/7/8. Isolate owner-specific responses and preserve quota semantics. Test two synthetic owners, currencies, repeated requests, regeneration and invalidation without clearing existing caches. |
+| SF-001 | High | Verified | The old ticker-only key returned another owner's report and ID. `backend/app/api/endpoints.py` now matches the owner, ticker, requested currency and current saved response. Redis holds a 12-hour freshness marker. | In-memory API tests covered two owners, currency switches, repeated requests, regeneration, deletion, purge and stale markers. Retest against isolated Redis and PostgreSQL during regression. |
 | SF-002 | High | Confirmed | `backend/app/main.py::lifespan` prints the full Redis URL on successful limiter initialization. Credential-bearing URLs would be written to logs. | Phase 8 with Phase 3 configuration review. Omit connection details and check captured logs with synthetic values on success and failure. |
-| SF-003 | Medium | Confirmed | `backend/app/main.py` registers `api/endpoints.py` before `api/reports.py`. Both declare GET and DELETE `/api/reports/{report_id}`. Earlier handlers win dispatch. FastAPI's schema builder can overwrite their method entries with the later handlers. See Phase 2 evidence below. | Phase 5. Preserve runtime behavior and retain both collection variants. Align the schema with dispatch after approval for public schema changes and a local framework check. |
+| SF-003 | Medium | Verified | Duplicate registrations let OpenAPI document shadowed handlers. With explicit approval, removed the duplicate detail GET and DELETE in `backend/app/api/reports.py` and documented the actual 200 JSON DELETE response in `api/endpoints.py`. | Mounted API tests confirmed owner-only detail access, 404s for another owner, 200 DELETE, updated schema and both collection URLs. Generated clients may observe a changed GET operation ID and detail tags. |
 | SF-004 | Medium | Confirmed | `frontend/app/(app)/dashboard/DashboardClient.tsx::handleDelete` removes a row before checking the token, ignores HTTP status and never restores it on failure. UI and persisted archive can diverge. | Phases 6/7. Reconcile failed deletions. Check missing token, network failure, non-2xx and success using mocks. |
 | SF-005 | Medium | Verified | Settings previously exported a fixed empty message and all Supabase metadata. The user selected saved reports plus basic profile fields. `frontend/lib/archive.ts` checks session ownership and reads the authenticated list. | Populated, empty, failed and mismatched-session export fixtures passed. Only ID, email, creation time, name, avatar style and currency are included from the profile. |
 | SF-006 | Medium | Verified | `backend/test_agent.py` imported the missing `app_graph` symbol, sent obsolete company/ticker fields and expected a report field. The script now uses the actual graph export, a typed message state and the final message from streamed agent updates. | Phase 2. Offline fake-graph verification passed. Live LangGraph/provider execution remains pending. |
@@ -102,6 +102,17 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 | SF-019 | High | Verified | Missing FX quotes previously relabeled USD 10 as INR 10. `services/finance.py` now keeps the original currency and prices when no valid rate is available. Fresh and saved chart fixtures passed including a real 1.0 conversion rate. |
 | SF-020 | Medium | Verified | A truthiness fallback in `DashboardClient.tsx` replaced zero with 50. The new nullish fallback preserved 0 and 100 and defaulted missing and null values to 50 in a Node expression check. |
 
+### Phase 5 evidence
+
+An offline FastAPI TestClient probe used in-memory SQLite, two synthetic users and mocked Redis, models and finance services. The second user received the first user's USD report and ID, then got 404 on detail with an empty archive. After regeneration and purge, the old ID remained reachable via analysis (SF-001). DELETE returned 200 JSON while OpenAPI listed 204 and 422 (SF-003). The user then approved the schema correction.
+
+Implemented owner-specific freshness markers, post-commit invalidation, optional cache handling and response-only currency conversion. The marker includes the requested currency and exact saved response because regeneration replaces the same row. Older ticker-only entries are ignored and expire naturally. Approval covered removal of the duplicate detail handlers and the resulting OpenAPI operation ID and tag changes. Added the DELETE response model.
+
+| ID | Severity | Status | Evidence and resolution |
+| --- | --- | --- | --- |
+| SF-021 | Medium | Verified | Looking up an EUR chart in GBP persisted new prices. List and detail now convert a response model. Tests prohibited commits during reads and confirmed the original prices and currency on subsequent reads. |
+| SF-022 | High | Verified | A cache failure after commit returned 500 despite a saved report. Redis errors now degrade to a miss or a logged write/invalidation failure. Tests injected Redis connection failures and a failed SQL commit. The previous report and marker survived rollback. |
+
 ## Roadmap and dependencies
 
 - [x] **0 — Baseline.** Map code and flows, capture evidence and limitations, establish this checkpoint.
@@ -109,7 +120,7 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 - [x] **2 — References and routing.** Checked local navigation, callback, dynamic report routes, API paths and aliases. Repaired SF-006. Characterized SF-003 and deferred the public schema decision. Logged SF-015 for Phase 6.
 - [x] **3 — Dependencies and configuration.** Resolved SF-007 and restored isolated checks for SF-010. Mapped dependency manifests and configuration variables, added blank templates, and preserved existing deployment manifests.
 - [x] **4 — Business logic.** Verified analysis validation and error mapping, report parsing and regeneration, BYOK policy, currency fallback and the settings archive using isolated checks.
-- [ ] **5 — API and data integrity.** Compare mounted contracts with callers, ownership, report persistence, transactions and read-time conversion writes. Establish isolated checks for SF-001/003 before cache changes.
+- [x] **5 — API and data integrity.** Verified report ownership, persistence, rollback, read-only chart conversion, cache invalidation, collection routes and approved schema corrections.
 - [ ] **6 — UI reliability.** Cover authentication, agent, archive, charts, settings, export, loading/error states and SF-004. Exercise desktop, mobile, short and zoomed viewports while preserving the design.
 - [ ] **7 — State and persistence.** Check session transitions, local flags, preferences, concurrent requests, counters, TTLs and invalidation after regeneration/deletion/purge. Recheck SF-001/004/009. Offline-first sync is **Not Applicable** because no offline queue or service worker was identified. Network failure recovery remains in scope.
 - [ ] **8 — Security and privacy.** Review auth boundaries, MFA, owner checks, key handling, metadata exports, logging, CORS and retained artifacts. Recheck SF-001/002/005/011 using synthetic data. Do not expose real secrets.
@@ -204,3 +215,22 @@ Wait for explicit Phase 4 approval. Run the resume checks and start with analysi
 ### Next session
 
 Wait for explicit Phase 5 approval. Read this tracker, inspect Git status, compare HEAD with `bd7551a` and check the Session 5 paths for edits. Start with SF-001 in `backend/app/api/endpoints.py` using two synthetic owners and currencies with the same ticker. Reproduce cache-hit ownership, history and regeneration behavior in an isolated database and fake cache before changing keys or invalidation. Include purge and deletion behavior. Then revisit SF-003 with isolated request dispatch. Public API changes still require approval. Keep SF-015 for Phase 6 and live/browser verification for the appropriate later phases.
+
+## Session 6 handoff
+
+### Changes and decisions
+
+- `backend/app/api/endpoints.py` validates a Redis freshness marker against the owner's SQL report and requested currency. On a miss, the handler flushes and validates the result before commit, then publishes the marker. A failed database write rolls back. List and detail render converted chart copies. Individual deletion invalidates the owner's marker after commit.
+- `backend/app/services/cache.py` uses a versioned owner/ticker key and handles Redis availability errors. `backend/app/api/user_keys.py` collects the purged owner's ticker keys and invalidates them after SQL commit. Legacy keys expire on their existing TTL. No existing cache was cleared. Each marker hit adds an owner-scoped SQL lookup and avoids a new model run. Measure the lookup in Phase 9.
+- `backend/app/api/reports.py` retains paginated GET and manual POST at `/api/reports/`. Removed only the shadowed GET/DELETE detail functions. The approved schema change describes existing runtime dispatch, including the JSON deletion result with `status` and `id`. Review generated-client compatibility before deployment.
+- Added `backend/test_reports.py` with six targeted API tests. Updated this tracker. No files deleted, migrations, live data operations, commits, pushes or deployments.
+
+### Verification and remaining risks
+
+- Before editing, the isolated probe reproduced SF-001, SF-003, SF-021 and SF-022. The post-edit tests exercised the mounted FastAPI app through TestClient with dependency overrides, synthetic identities, in-memory SQLite, simulated Redis and mocked providers. Startup was skipped and network connections blocked.
+- From `backend/`, `uv run --project /tmp/signal-forge-phase3.Vg83uw/backend --no-sync --offline --cache-dir /tmp/signal-forge-phase3.Vg83uw/uv-cache python -B -m unittest -v test_reports test_analysis` passed **15 tests** (6 report and 9 analysis). Existing Pydantic and LangChain deprecation warnings remain. Use the Session 4 setup if the temporary project is gone. `git diff --check` passed.
+- Live PostgreSQL, Redis, Supabase, browser behavior and overlapping multi-worker requests remain unverified. No attempt was made to reconstruct previously converted chart data. Phase 7 should cover concurrent generation and session transitions. Phase 8 should revisit isolation with real auth fixtures.
+
+### Next session
+
+Wait for explicit Phase 6 approval. Read the tracker, inspect Git status and compare HEAD with `181f618` and the paths above. Start SF-004 in `frontend/app/(app)/dashboard/DashboardClient.tsx::handleDelete`. Reproduce a failed DELETE, missing session and network failure with mocks before editing. Confirm successful deletion removes the right card and that failures keep the archive consistent. Then address SF-015 and the remaining responsive and interaction checks, preserving the current design. Stop at the Phase 6 checkpoint or boundary.
