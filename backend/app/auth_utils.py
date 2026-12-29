@@ -19,7 +19,6 @@ if not SUPABASE_URL and os.getenv("DATABASE_URL"):
         if "@db." in db_url and ".supabase.co" in db_url:
             project_id = db_url.split("@db.")[1].split(".supabase.co")[0]
             SUPABASE_URL = f"https://{project_id}.supabase.co"
-            print(f"✅ Auto-detected Supabase URL: {SUPABASE_URL}")
     except Exception:
         print("⚠️ Could not auto-detect Supabase URL from connection string.")
 
@@ -96,7 +95,7 @@ def get_current_user(
             )
             
         else:
-            print(f"❌ Unknown Algorithm: {alg}")
+            print("Unsupported token algorithm")
             raise credentials_exception
 
         # 3. EXTRACT USER INFO
@@ -106,17 +105,14 @@ def get_current_user(
 
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token has expired")
-    except jwt.PyJWTError as e: # Catch-all for PyJWT errors
-        print(f"JWT Verification Failed: {str(e)}")
-        raise credentials_exception
-    except Exception as e:
-        print(f"Auth Unexpected Error: {str(e)}")
-        raise credentials_exception
+    except HTTPException:
+        raise
+    except Exception:
+        raise credentials_exception from None
 
     # 4. SYNC TO DATABASE
     user = db.query(models.User).filter(models.User.email == email).first()
     if not user:
-        print(f"🆕 Syncing Supabase User to Local DB: {email}")
         new_user = models.User(
             email=email, 
             hashed_password="oauth_managed"

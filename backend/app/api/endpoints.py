@@ -150,8 +150,8 @@ async def analyze_company(
         # 5. FETCH VISUALS
         try:
             chart_data = get_stock_history(query_key, global_curr)
-        except Exception as e:
-            print(f"Chart fetch error: {e}")
+        except Exception:
+            logger.warning("Chart fetch failed")
             chart_data = None
 
         pending = pending_analysis.check_current(db, owner_id, request_id, query_key)

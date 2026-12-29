@@ -24,9 +24,9 @@ async def lifespan(app: FastAPI):
     try:
         redis = aioredis.from_url(redis_url, encoding="utf-8", decode_responses=True)
         await FastAPILimiter.init(redis)
-        print(f"✅ Redis Rate Limiter Initialized at {redis_url}")
-    except Exception as e:
-        print(f"⚠️ Redis Connection Failed: {e}")
+        print("✅ Redis Rate Limiter Initialized")
+    except Exception:
+        print("⚠️ Redis rate limiter initialization failed")
     
     yield
     

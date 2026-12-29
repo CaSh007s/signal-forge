@@ -12,14 +12,9 @@ def is_admin_email(email: str) -> bool:
     if not ADMIN_EMAIL or not email:
         return False
         
-    admin_emails = [e.strip(' "\'').lower() for e in ADMIN_EMAIL.split(',')]
-    user_e = email.strip(' "\'').lower()
-    
-    for a_email in admin_emails:
-        if user_e == a_email or user_e.startswith(a_email + "@"):
-            return True
-            
-    return False
+    admin_emails = {value.strip(' "\'').lower() for value in ADMIN_EMAIL.split(",")}
+    address = email.strip().lower()
+    return "@" in address and address in admin_emails
 
 def resolve_gemini_key(user: User) -> Optional[str]:
     # 1. Admin Bypass
@@ -39,6 +34,6 @@ def resolve_gemini_key(user: User) -> Optional[str]:
     try:
         raw_key = decrypt_key(encrypted_key)
         return raw_key
-    except Exception as e:
-        print(f"Error decrypting key: {e}")
+    except Exception:
+        print("Saved key decryption failed")
         return None

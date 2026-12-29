@@ -2,10 +2,20 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
+function callbackDestination(origin: string, next: string | null): URL {
+  const fallback = new URL("/dashboard", origin);
+  if (!next?.startsWith("/") || next.startsWith("//")) return fallback;
+  try {
+    const destination = new URL(next, origin);
+    return destination.origin === origin ? destination : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
-  const next = searchParams.get("next") ?? "/dashboard";
 
   if (code) {
     const cookieStore = await cookies();
@@ -32,9 +42,7 @@ export async function GET(request: Request) {
     const { error } = await supabase.auth.exchangeCodeForSession(code);
 
     if (!error) {
-      return NextResponse.redirect(`${origin}${next}`);
-    } else {
-      console.error("Auth Error:", error);
+      return NextResponse.redirect(callbackDestination(origin, searchParams.get("next")));
     }
   }
 

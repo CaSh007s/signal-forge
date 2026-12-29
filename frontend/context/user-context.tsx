@@ -53,23 +53,18 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    // --- PHASE 10: STRICT OAUTH 2FA ENFORCEMENT ---
-    // If a user exists, mathematically check their Authenticator Assurance Level (AAL)
-    if (user && !pathname?.startsWith("/auth/")) {
-      const { data: aalData, error: aalError } =
-        await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (!pathname?.startsWith("/auth/")) {
+      const assurance = await supabase.auth.mfa.getAuthenticatorAssuranceLevel().catch(() => null);
       if (request !== revision.current) return;
-
-      if (!aalError && aalData) {
-        // If they require AAL2 (MFA enrolled) but only have AAL1 (Basic Login/OAuth)
-        if (aalData.currentLevel === "aal1" && aalData.nextLevel === "aal2") {
-          console.warn(
-            "🛡️ Security Intercept: AAL2 Required! Redirecting to MFA Check.",
-          );
-          setUser(null);
-          router.push("/auth/signin?mfa_required=true");
-          return;
-        }
+      if (!assurance?.data?.currentLevel || !assurance.data.nextLevel || assurance.error) {
+        setUser(null);
+        setRefreshFailed(true);
+        return;
+      }
+      if (assurance.data.currentLevel === "aal1" && assurance.data.nextLevel === "aal2") {
+        setUser(null);
+        router.replace("/auth/signin?mfa_required=true");
+        return;
       }
     }
 

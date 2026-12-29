@@ -7,8 +7,8 @@ _fernet = None
 if _ENCRYPTION_KEY:
     try:
         _fernet = Fernet(_ENCRYPTION_KEY.encode('utf-8'))
-    except Exception as e:
-        print(f"⚠️ Warning: ENCRYPTION_KEY is invalid. Encryption/decryption will fail. Error: {e}")
+    except Exception:
+        print("⚠️ Warning: ENCRYPTION_KEY is invalid. Encryption/decryption will fail.")
 
 def encrypt_key(raw_key: str) -> str:
     if not _fernet:

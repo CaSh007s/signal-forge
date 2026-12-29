@@ -2,7 +2,7 @@
 
 ## Checkpoint
 
-Session 8 · **Phase 7 complete**. Await explicit Phase 8 approval before SF-002. Incoming tree clean at `00ac1ff70c20b4a4e62c2fe06471e04eed2362f3`. Compared with `fb9a4f3`, Phase 6 changes are committed. Phase 7 changes remain local.
+Session 9 · **Phase 8 complete**. Await explicit Phase 9 approval. Incoming tree clean at `93597dd1fbaa02f54b97e92e7e395f86d76fcfc6`. Compared with `00ac1ff`, Phase 7 and SF-032 are committed. Phase 8 changes remain local. See Session 9 for deferred security decisions.
 
 Baseline: `main` at `038859379a4b3d7c3945197a05199e394b0c3fa7` (same as local `origin/main`). Initial `git status --short --branch --untracked-files=all` showed only untracked `.vscode/settings.json`. No tracked diff. No earlier tracker or session to reconcile.
 
@@ -67,7 +67,7 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 | ID | Severity | Status | Evidence and root cause | Proposed action and regression check |
 | --- | --- | --- | --- | --- |
 | SF-001 | High | Verified | The old ticker-only key returned another owner's report and ID. `backend/app/api/endpoints.py` now matches the owner, ticker, requested currency and current saved response. Redis holds a 12-hour freshness marker. | In-memory API tests covered two owners, currency switches, repeated requests, regeneration, deletion, purge and stale markers. Retest against isolated Redis and PostgreSQL during regression. |
-| SF-002 | High | Confirmed | `backend/app/main.py::lifespan` prints the full Redis URL on successful limiter initialization. Credential-bearing URLs would be written to logs. | Phase 8 with Phase 3 configuration review. Omit connection details and check captured logs with synthetic values on success and failure. |
+| SF-002 | High | Verified | `backend/app/main.py::lifespan` printed a synthetic Redis credential on both successful initialization and a simulated exception containing the connection URL. | Static messages passed both capture cases in `backend/test_security.py`. Review existing host logs privately and rotate any exposed Redis credential. |
 | SF-003 | Medium | Verified | Duplicate registrations let OpenAPI document shadowed handlers. With explicit approval, removed the duplicate detail GET and DELETE in `backend/app/api/reports.py` and documented the actual 200 JSON DELETE response in `api/endpoints.py`. | Mounted API tests confirmed owner-only detail access, 404s for another owner, 200 DELETE, updated schema and both collection URLs. Generated clients may observe a changed GET operation ID and detail tags. |
 | SF-004 | Medium | Verified | The dashboard removed a card before validating its delete request. Cards now remain visible until the API accepts deletion. Session, HTTP and connection failures show feedback and re-enable the action. | Headless Brave verified missing session, 401, 500, offline and success, including preservation of the other report. |
 | SF-005 | Medium | Verified | Settings previously exported a fixed empty message and all Supabase metadata. The user selected saved reports plus basic profile fields. `frontend/lib/archive.ts` checks session ownership and reads the authenticated list. | Populated, empty, failed and mismatched-session export fixtures passed. Only ID, email, creation time, name, avatar style and currency are included from the profile. |
@@ -80,7 +80,7 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 | --- | --- | --- |
 | SF-009 | Verified | User confirmed BYOK exemption and key retention until explicit logout or purge. Removed daily checks and increments for the only supported key sources, personal and admin. Removed unload deletion and local key-status trust. Tested generation, regeneration, provider rate limits, logout and purge with mocks. Recheck session transitions in Phase 7. |
 | SF-010 | Verified | Phase 3. Frontend type-check, backend app import and API schema generation passed in disposable pnpm and uv projects. Setup and versions are below. These checks use freshly resolved compatible versions. The exact hosted packages, build and runtime services were not verified. |
-| SF-011 | Pending | Phase 8. Phase 1 found no current checked-in text references to `backend/sql_app.db` or `dump.rdb`. Their Git addition history points to early auth and autosave work. Contents, ownership, retention and deployed use remain unknown. Both files were retained without opening them. |
+| SF-011 | Blocked | Phase 8 confirmed `backend/sql_app.db` and `dump.rdb` remain tracked by name. Phase 1 found no current source references. Their contents and deployed use are unknown. Project rules prohibit opening them, and removal or history changes require a separate retention decision. Preserve both pending that decision. |
 | SF-015 | Verified | Low · The sign-in form now displays failed callback and Google initiation messages. Brave exercised the real callback redirect without a code and a mocked provider failure. The Google button became available again. |
 | SF-016 | Confirmed | Low · Phase 9. LangChain warned about the deprecated Tavily integration. Phase 4 mocked its query, list output and DuckDuckGo exception fallback successfully. Defer migration until compatibility is established. |
 
@@ -132,6 +132,19 @@ Implemented owner-specific freshness markers, post-commit invalidation, optional
 | SF-030 | Low | Verified | A second tab changed sidebar-pinned to true but the desktop pin did not update. Storage events now sync the pin. Brave passed pin propagation, loading, logout and purge with storage exceptions injected for the pin and legacy flags. |
 | SF-031 | Medium | Verified | During SF-029 verification a delayed background archive response restored a card after successful DELETE. `DashboardClient.tsx` now aborts and retries an overlapping list request after successful deletion. Brave replayed a delayed currency refresh and the card stayed deleted. |
 
+### Phase 8 evidence
+
+| ID | Severity | Status | Finding and change |
+| --- | --- | --- | --- |
+| SF-033 | Medium | Verified | Raw auth, Supabase, key and market provider exceptions reached logs. `backend/app/agent/tools.py` also passed provider errors and response bodies into model context. Removed raw details. Synthetic Supabase and market data failures stayed out of captured output and tool results. |
+| SF-034 | High | Blocked | `backend/app/auth_utils.py` checks the token but omits a current identity and enrolled factor check. User directed preserving API behavior. Revisit server-side identity, verified-factor and AAL checks only with future approval. Owner resolution still uses email. |
+| SF-035 | High | Verified | `backend/app/api/auth.py` issued a synthetic token without a configured signing secret. Approved 503 for local registration and login. Blank configuration now fails before queries or commits. Configured registration and login passed. |
+| SF-036 | High | Verified | `backend/app/services/gemini_resolver.py` accepted a bare admin username at another email domain. User confirmed the bypass is for their Gmail address. Exact case-insensitive full addresses passed and bare or different-domain matches failed. Verify hosted ADMIN_EMAIL contains the complete address. |
+| SF-037 | Medium | Verified | `frontend/app/auth/callback/route.ts` concatenated unvalidated next values with the origin. Local paths resolve against the current origin. Nine mocked callback cases covered local paths and query strings, dashboard fallback and exchange failure. |
+| SF-038 | High | Verified | `frontend/context/user-context.tsx` allowed protected views after failed assurance checks. `frontend/app/auth/signin/page.tsx` restored scheduled accounts before MFA and continued after factor lookup errors. Brave confirmed failed checks kept the archive inaccessible and restoration followed successful MFA. |
+| SF-039 | Medium | Verified | A Supabase-managed account stores a placeholder in the local password column. Passing it to legacy password verification raised UnknownHashError. The mounted login route now returns its existing incorrect-credentials response (400). |
+| SF-040 | High | Blocked | SQLAlchemy startup creates users, reports and pending_analyses. Hosted schema exposure, grants and row-level security are outside repository evidence. Verify effective access for anon and authenticated roles on all three tables with authorized hosted metadata before rollout. No exposure confirmed. |
+
 ## Roadmap and dependencies
 
 - [x] **0 — Baseline.** Map code and flows, capture evidence and limitations, establish this checkpoint.
@@ -142,7 +155,7 @@ Implemented owner-specific freshness markers, post-commit invalidation, optional
 - [x] **5 — API and data integrity.** Verified report ownership, persistence, rollback, read-only chart conversion, cache invalidation, collection routes and approved schema corrections.
 - [x] **6 — UI reliability.** Fixed archive request states, OAuth errors, agent error visibility, chart timeframe recovery and narrow or short viewport clipping. Verified in headless Brave with synthetic fixtures.
 - [x] **7 — State and persistence.** Verified SF-027–031, revisited SF-001/004/009/022 and checked session transitions, preferences, local flags, conflicts, counters and cache marker lifetimes. Offline-first sync is **Not Applicable** because there is no offline queue or service worker. Preserve network error recovery.
-- [ ] **8 — Security and privacy.** Review auth boundaries, MFA, owner checks, key handling, metadata exports, logging, CORS and retained artifacts. Recheck SF-001/002/005/011 using synthetic data. Do not expose real secrets.
+- [x] **8 — Security and privacy.** Reviewed auth boundaries, MFA, owner checks, key handling, metadata exports, logging, CORS and retained artifacts. Rechecked SF-001/002/005/011. See SF-011/034/040 for remaining decisions and hosted evidence.
 - [ ] **9 — Performance and resource use.** Examine synchronous work in async analysis, repeated report conversions/commits, provider calls, Redis lifecycle, subscriptions, timers and chart/PDF memory. Measure before optimizing.
 - [ ] **10 — Regression and readiness.** Reconcile all IDs and residual risks. With approval and isolated fixtures, run applicable full suites, build and browser flows. Record evidence and missing coverage. Lint remains subject to the standing restriction. No deployment implied.
 
@@ -305,3 +318,21 @@ Wait for explicit Phase 8 approval. Read this tracker, inspect the tree includin
 The current Render service uses Uvicorn and the existing deployment dependency manifest already includes `psycopg2-binary`. No deployment settings, environment values, dependencies or Phase 7 changes were modified. Render's actual database connection and lifespan remain deployment checks.
 
 From `backend/`, ran a synthetic startup probe with `uv run --project /tmp/signal-forge-phase3.Vg83uw/backend --no-sync --offline --cache-dir /tmp/signal-forge-phase3.Vg83uw/uv-cache python -B`. In separate processes for `postgresql`, `postgresql+psycopg`, `postgresql+psycopg2` and `sqlite`, Uvicorn loaded `app.main:app` and an in-process request to `/health` returned 200. The probe checked the database URL fields, percent-encoded credentials and SSL options, and ran `SELECT 1` on in-memory SQLite. External connections were blocked and lifespan was skipped. `git diff --check` passed.
+
+## Session 9 handoff
+
+### Changes and decisions
+
+- SF-002/033 removed sensitive values from Redis startup, authentication and provider diagnostics in `backend/app/main.py`, `auth_utils.py`, `api/endpoints.py`, `agent/tools.py` and `services/{encryption,finance,gemini_resolver,supabase_client}.py`. Market tool failures now return generic messages. Review historical Redis logs privately. Rotate exposed credentials if present.
+- SF-035/039 updated `backend/app/api/auth.py` and documented the approved 503 in OpenAPI. SF-036 scopes the admin key to full configured addresses. The user's Gmail format informed the decision to drop bare-name matching. Comma-separated addresses still work. Supabase MFA enforcement on API calls is deferred by user direction (SF-034).
+- SF-037/038 changed `frontend/app/auth/callback/route.ts`, `frontend/app/auth/signin/page.tsx` and `frontend/context/user-context.tsx` for same-origin redirects, MFA failure handling and restoration ordering. Added `backend/test_security.py` and updated this tracker. No deletions or deployment actions.
+
+### Verification and limits
+
+- From backend, ran selected methods of `uv run --project /tmp/signal-forge-phase3.Vg83uw/backend --no-sync --offline --cache-dir /tmp/signal-forge-phase3.Vg83uw/uv-cache python -B -m unittest -v test_security.SecurityTests` in four groups. All seven passed. Covered both Redis log paths, CORS allowlist and denied origin, Supabase and stock provider failures, password routes, admin key resolution, report JWT checks and owner-bound encrypted key storage, status and deletion. Existing LangChain and Pydantic warnings remain. Same prefix with `test_reports.ReportTests.test_same_ticker_isolated_by_owner_and_currency test_reports.ReportTests.test_delete_and_purge_invalidate_only_current_owner` passed both tests.
+- Current source copy passed `pnpm --dir /tmp/signal-forge-phase3.Vg83uw/frontend exec tsc --noEmit --incremental false --pretty false`. A temporary Node harness using the same pnpm prefix transpiled the callback with mocked cookies and session exchange. Nine redirect cases passed. Next dev on localhost port 3698 with synthetic Supabase, intercepted API and fallback fonts passed `pnpm --dir /tmp/signal-forge-phase3.Vg83uw/browser-check exec node phase8.cjs` in headless Brave. Verified failed assurance and missing factor information, retry, MFA before restoration and JSON export including a saved memo and profile while excluding key material, bearer token and deletion flag. Dev server stopped. `git diff --check` passed.
+- Verification used synthetic data. Hosted JWT/MFA, CORS configuration, historical logs, grants and RLS remain unverified. The encrypted key is still stored in Supabase user metadata, which may reach sessions. Keep it excluded from exports. SF-011 preserves both tracked data artifacts pending an authorized retention decision. For SF-040, consult [Supabase RLS guidance](https://supabase.com/docs/guides/database/postgres/row-level-security). For deferred SF-034, see [Supabase MFA enforcement](https://supabase.com/docs/guides/auth/auth-mfa).
+
+### Next session
+
+Wait for Phase 9 approval. Read this file, inspect the working tree including `backend/test_security.py` and compare HEAD with `93597dd`. Start with `backend/app/api/endpoints.py::analyze_company`. Measure event-loop responsiveness during synthetic ticker and chart delays and count SF-027 SQL transactions on hits and misses. Review resource cleanup and SF-016 within Phase 9. Stop before Phase 10.

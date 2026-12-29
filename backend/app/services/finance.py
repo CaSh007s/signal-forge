@@ -23,8 +23,8 @@ def get_conversion_rate(base: str, target: str) -> float | None:
             # Cache the rate for 24 hours (86400 seconds) to avoid API limits
             CacheService.set(cache_key, rate, expire_seconds=86400)
             return rate
-    except Exception as e:
-        print(f"Forex error {base}->{target}: {e}")
+    except Exception:
+        print("Exchange rate lookup failed")
     
     return None
 
@@ -71,7 +71,7 @@ def get_stock_history(query: str, target_currency: str = "USD", timeframe: str =
             hist = ticker.history(period=yf_period)
             
             if hist.empty:
-                print(f"yfinance found no data for {ticker_symbol}")
+                print("yfinance found no data")
                 return None
                 
             data = []
@@ -126,7 +126,7 @@ def get_stock_history(query: str, target_currency: str = "USD", timeframe: str =
 
             res = requests.get(url, headers=headers, params=params)
             if res.status_code != 200:
-                print("Alpaca Error:", res.text)
+                print("Alpaca request failed", res.status_code)
                 return None
                 
             json_data = res.json()
@@ -149,6 +149,6 @@ def get_stock_history(query: str, target_currency: str = "USD", timeframe: str =
             "history": data
         }, target_currency)
 
-    except Exception as e:
-        print(f"Error fetching stock data from Alpaca: {e}")
+    except Exception:
+        print("Stock data lookup failed")
         return None

@@ -26,8 +26,8 @@ def get_user_gemini_key(user_id: str) -> Optional[str]:
         if not user or not user.user_metadata:
             return None
         return user.user_metadata.get("encrypted_gemini_key")
-    except Exception as e:
-        print(f"Error fetching user metadata from Supabase: {e}")
+    except Exception:
+        print("Supabase metadata lookup failed")
         return None
 
 def set_user_gemini_key(user_id: str, encrypted_key: str) -> bool:
@@ -39,9 +39,9 @@ def set_user_gemini_key(user_id: str, encrypted_key: str) -> bool:
             {"user_metadata": {"encrypted_gemini_key": encrypted_key}}
         )
         return True
-    except Exception as e:
-        print(f"Error updating user metadata in Supabase: {e}")
-        raise ValueError(f"Supabase Admin API Error: {str(e)}")
+    except Exception:
+        print("Supabase metadata update failed")
+        raise ValueError("Supabase metadata update failed") from None
 
 def delete_user_gemini_key(user_id: str) -> bool:
     """Removes the encrypted gemini key from the user's raw_user_meta_data."""
@@ -52,6 +52,6 @@ def delete_user_gemini_key(user_id: str) -> bool:
             {"user_metadata": {"encrypted_gemini_key": None}}
         )
         return True
-    except Exception as e:
-        print(f"Error clearing user metadata in Supabase: {e}")
+    except Exception:
+        print("Supabase metadata removal failed")
         return False

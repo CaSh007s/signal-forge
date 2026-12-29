@@ -84,7 +84,7 @@ def fetch_stock_data(ticker: str):
 
         res = requests.get(url, headers=headers, params=params)
         if res.status_code != 200:
-            return {"error": f"Alpaca API error: {res.text}"}
+            return {"error": "Alpaca stock data unavailable"}
 
         bars = res.json().get("bars", [])
         if not bars:
@@ -100,8 +100,8 @@ def fetch_stock_data(ticker: str):
             "growth_1mo_percent": round(growth, 2),
             "currency": "USD"
         }
-    except Exception as e:
-        return {"error": str(e)}
+    except Exception:
+        return {"error": "Stock data lookup failed"}
 
 @tool
 def search_market_news(query: str):
@@ -117,8 +117,8 @@ def search_market_news(query: str):
         else:
             content = str(results)
         return content
-    except Exception as e:
-        print(f"Tavily error: {e}. Fallback to DuckDuckGo...")
+    except Exception:
+        print("Tavily request failed. Falling back to DuckDuckGo.")
         return ddg_tool.invoke(query)
 
 # Export the list of tools for the graph

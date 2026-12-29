@@ -74,26 +74,14 @@ function SignInForm() {
       return;
     }
 
-    // 2. Check for Account Deletion Flag
-    if (data.user?.user_metadata?.scheduled_for_deletion) {
-      await supabase.auth.updateUser({
-        data: { scheduled_for_deletion: null },
-      });
-      setAuthStatus("restored");
-      finalizeLogin();
+    const factors = await supabase.auth.mfa.listFactors().catch(() => null);
+    if (!factors?.data || factors.error) {
+      alert("Could not verify your authentication settings. Please try again.");
+      setLoading(false);
       return;
     }
 
-    // 3. Check for 2FA (Level 2)
-    const { data: factorsData, error: factorsError } =
-      await supabase.auth.mfa.listFactors();
-
-    if (factorsError) {
-      console.error("MFA Check Error:", factorsError);
-    }
-
-    // ✅ FIX: Strongly typed iterator
-    const verifiedFactor = factorsData?.all?.find(
+    const verifiedFactor = factors.data.all.find(
       (f: MFAFactor) => f.status === "verified",
     );
 
@@ -104,18 +92,16 @@ function SignInForm() {
       return;
     }
 
-    // 4. No 2FA? Proceed to Success
-    setAuthStatus("success");
-    finalizeLogin();
+    await finalizeLogin(Boolean(data.user?.user_metadata?.scheduled_for_deletion));
   };
 
   const handle2FAVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
 
-    const { data: factorsData } = await supabase.auth.mfa.listFactors();
+    const factors = await supabase.auth.mfa.listFactors().catch(() => null);
     // ✅ FIX: Strongly typed iterator
-    const factor = factorsData?.all?.find(
+    const factor = factors?.data?.all?.find(
       (f: MFAFactor) => f.status === "verified",
     );
 
@@ -126,7 +112,7 @@ function SignInForm() {
     }
 
     // Verify the code
-    const { error } = await supabase.auth.mfa.challengeAndVerify({
+    const { data, error } = await supabase.auth.mfa.challengeAndVerify({
       factorId: factor.id,
       code: twoFactorCode,
     });
@@ -135,12 +121,23 @@ function SignInForm() {
       alert("Verification Failed: " + error.message);
       setLoading(false);
     } else {
-      setAuthStatus("success");
-      finalizeLogin();
+      await finalizeLogin(Boolean(data.user?.user_metadata?.scheduled_for_deletion));
     }
   };
 
-  const finalizeLogin = () => {
+  const finalizeLogin = async (restore: boolean) => {
+    if (restore) {
+      const { error } = await supabase.auth.updateUser({
+        data: { scheduled_for_deletion: null },
+      });
+      if (error) {
+        alert("Could not restore your account. Please try again.");
+        setLoading(false);
+        setAuthStatus("idle");
+        return;
+      }
+    }
+    setAuthStatus(restore ? "restored" : "success");
     setTimeout(() => {
       router.push("/dashboard");
     }, 2000);
