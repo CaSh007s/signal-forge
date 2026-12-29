@@ -67,9 +67,11 @@ def purge(db: Session, owner_id: int) -> None:
     db.execute(delete(PendingAnalysis).where(PendingAnalysis.owner_id == owner_id))
 
 
-def discard(db: Session, owner_id: int, request_id: int) -> None:
+def discard(db: Session, owner_id: int, request_id: int, *, cache_hit: bool = False) -> None:
     try:
-        db.rollback()
+        # A successful cache read can share its transaction with cleanup.
+        if not cache_hit:
+            db.rollback()
         lock_owner(db, owner_id)
         db.execute(delete(PendingAnalysis).where(
             PendingAnalysis.id == request_id, PendingAnalysis.owner_id == owner_id,

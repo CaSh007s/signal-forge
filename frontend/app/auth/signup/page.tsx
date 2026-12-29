@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2, ShieldCheck } from "lucide-react";
@@ -14,6 +14,12 @@ export default function SignUpPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => router.push("/auth/signin"), 2500);
+    return () => clearTimeout(timer);
+  }, [router, success]);
 
   const [fullName, setFullName] = useState("");
   const [role, setRole] = useState("");
@@ -47,11 +53,6 @@ export default function SignUpPage() {
     // SUCCESS RITUAL
     setLoading(false);
     setSuccess(true);
-
-    // Redirect to Login instead of Dashboard
-    setTimeout(() => {
-      router.push("/auth/signin");
-    }, 2500);
   };
 
   return (

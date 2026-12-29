@@ -60,7 +60,18 @@ export default function SettingsPage() {
   const { user, refreshUser } = useUser();
   const [activeTab, setActiveTab] = useState("profile");
   const [hasChanges, setHasChanges] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
+  const isSaving = saveStatus !== "idle";
+
+  useEffect(() => {
+    if (saveStatus !== "saved") return;
+    const timer = setTimeout(() => {
+      setSaveStatus("idle");
+      setHasChanges(false);
+      router.refresh();
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [router, saveStatus]);
 
   const [formData, setFormData] = useState<ProfileFormData>({
     full_name: "",
@@ -84,7 +95,7 @@ export default function SettingsPage() {
   };
 
   const handleSave = async () => {
-    setIsSaving(true);
+    setSaveStatus("saving");
     try {
       if (activeTab === "profile" && user) {
         const { error } = await supabase.auth.updateUser({
@@ -101,14 +112,10 @@ export default function SettingsPage() {
       await supabase.auth.refreshSession();
       await refreshUser();
 
-      setTimeout(() => {
-        setIsSaving(false);
-        setHasChanges(false);
-        router.refresh();
-      }, 800);
+      setSaveStatus("saved");
     } catch (error) {
       alert("Calibration Failed: " + (error as Error).message);
-      setIsSaving(false);
+      setSaveStatus("idle");
     }
   };
 

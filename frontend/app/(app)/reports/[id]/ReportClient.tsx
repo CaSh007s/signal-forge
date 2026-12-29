@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useEffectEvent, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -18,8 +18,7 @@ import { getToken } from "@/lib/auth";
 import { useWorkspaceEvents } from "@/lib/workspace-events";
 import { useUser } from "@/context/user-context";
 import { StockChart } from "@/components/stock-chart";
-import { toPng } from "html-to-image";
-import { jsPDF } from "jspdf";
+import type { jsPDF } from "jspdf";
 
 interface ChartData {
   symbol: string;
@@ -51,6 +50,7 @@ export default function ReportClient() {
   const [loading, setLoading] = useState(true);
   const [report, setReport] = useState<ReportState | null>(null);
   const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [downloading, setDownloading] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [activeTimeframe, setActiveTimeframe] = useState("3M");
@@ -63,6 +63,8 @@ export default function ReportClient() {
   useEffect(() => {
     const controller = new AbortController();
     actions.current = controller;
+    setDownloading(false);
+    setCopied(false);
     setChartLoading(false);
     setRegenerating(false);
 
@@ -110,17 +112,23 @@ export default function ReportClient() {
     };
 
     void fetchReport();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      clearTimeout(copyTimer.current);
+    };
   }, [API_URL, reportId, router, currency, reload]);
 
   const copyToClipboard = async () => {
     if (!report) return;
+    const signal = actions.current?.signal;
     try {
       await navigator.clipboard.writeText(report.content);
+      if (signal?.aborted) return;
+      clearTimeout(copyTimer.current);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      copyTimer.current = setTimeout(() => setCopied(false), 2000);
     } catch {
-      alert("Could not copy the report. Please try again.");
+      if (!signal?.aborted) alert("Could not copy the report. Please try again.");
     }
   };
 
@@ -231,22 +239,23 @@ export default function ReportClient() {
   };
 
   // --- PDF GENERATOR ---
-  const handleDownloadPDF = async () => {
-    if (!report) return;
-    const element = document.getElementById("print-content");
-    if (!element) return;
-
-    setDownloading(true);
-
+  const downloadPDF = useEffectEvent(async (signal: AbortSignal) => {
     try {
-      await document.fonts.ready;
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const [{ toPng }, { jsPDF }] = await Promise.all([
+        import("html-to-image"),
+        import("jspdf"),
+        document.fonts.ready,
+      ]);
+      if (signal.aborted || !report) return;
+      const element = document.getElementById("print-content");
+      if (!element) throw new Error("Print view unavailable");
 
       const dataUrl = await toPng(element, {
         quality: 1.0,
         pixelRatio: 2,
         backgroundColor: "#ffffff",
       });
+      if (signal.aborted) return;
 
       const pdf = new jsPDF("p", "mm", "a4");
       const pageWidth = pdf.internal.pageSize.getWidth();
@@ -299,12 +308,23 @@ export default function ReportClient() {
 
       pdf.save(`SignalForge_Brief_${report.title}.pdf`);
     } catch (error) {
+      if (signal.aborted) return;
       console.error("PDF Error:", error);
       alert("PDF Generation failed.");
     } finally {
-      setDownloading(false);
+      if (!signal.aborted) setDownloading(false);
     }
-  };
+  });
+
+  useEffect(() => {
+    if (!downloading || !report) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => void downloadPDF(controller.signal), 1500);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [downloading, report]);
 
   const addFooter = (pdf: jsPDF, pageNum: number) => {
     pdf.setFillColor(255, 255, 255);
@@ -415,7 +435,7 @@ export default function ReportClient() {
               variant="outline"
               size="sm"
               className="bg-emerald-500 text-black hover:bg-emerald-400 font-medium"
-              onClick={handleDownloadPDF}
+              onClick={() => setDownloading(true)}
               disabled={downloading}
             >
               {downloading ? (
@@ -429,7 +449,7 @@ export default function ReportClient() {
         </div>
 
         {/* STEALTH RENDER FOR PDF */}
-        <div aria-hidden="true" inert className="overflow-hidden h-0 w-0">
+        {downloading && <div aria-hidden="true" inert className="overflow-hidden h-0 w-0">
           <div
             id="print-content"
             style={{
@@ -494,6 +514,7 @@ export default function ReportClient() {
                 style={{ height: "300px", marginBottom: "80px" }}
               >
                 <StockChart
+                  forPrint
                   data={report.chartData.history}
                   currency={report.chartData.currency}
                   timeframe={activeTimeframe}
@@ -569,7 +590,7 @@ export default function ReportClient() {
               </ReactMarkdown>
             </div>
           </div>
-        </div>
+        </div>}
 
         {/* VISIBLE UI */}
         <div

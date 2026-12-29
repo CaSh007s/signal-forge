@@ -134,6 +134,40 @@ class SecurityTests(TestCase):
             self.assertNotIn("synthetic-marker", output.getvalue())
             self.assertNotIn("cache.invalid", output.getvalue())
 
+    def test_interrupted_lifespan_closes_both_redis_clients(self) -> None:
+        from app.services import cache
+
+        async def interrupted() -> None:
+            async with self.main.lifespan(self.main.app):
+                raise RuntimeError("fixture interruption")
+
+        sync_client = self.enterContext(patch.object(cache, "r"))
+        async_client = AsyncMock()
+        self.enterContext(patch.object(self.main.models.Base.metadata, "create_all"))
+        self.enterContext(patch.object(self.main.aioredis, "from_url", return_value=async_client))
+        self.enterContext(patch.object(self.main.FastAPILimiter, "init", side_effect=RuntimeError("fixture")))
+        with self.assertRaisesRegex(RuntimeError, "fixture interruption"):
+            asyncio.run(interrupted())
+        async_client.aclose.assert_awaited_once()
+        sync_client.close.assert_called_once()
+
+    def test_news_client_closes_on_success_and_fallback(self) -> None:
+        from app.agent import tools
+
+        client = self.enterContext(patch.object(tools, "TavilyClient")).return_value
+        fallback = self.enterContext(patch.object(tools, "ddg_tool"))
+        client.search.side_effect = [
+            {"results": [{"content": "one"}, {"content": "two"}]},
+            TimeoutError("fixture"),
+        ]
+        fallback.invoke.return_value = "alternate"
+        self.assertEqual(tools.search_market_news.invoke({"query": "IBM"}), "one\ntwo")
+        client.search.assert_called_once_with(query="IBM", search_depth="advanced", max_results=3)
+        fallback.invoke.assert_not_called()
+        self.assertEqual(tools.search_market_news.invoke({"query": "IBM"}), "alternate")
+        fallback.invoke.assert_called_once_with("IBM")
+        self.assertEqual(client.close.call_count, 2)
+
     def test_cors_preflight(self) -> None:
         for origin in self.main.origins + ["https://unlisted.invalid"]:
             response = self.client.options("/api/reports", headers={
@@ -174,4 +208,8 @@ class SecurityTests(TestCase):
                     self.assertNotIn(marker, str(result))
                 self.assertIsNone(finance.get_stock_history("IBM", "USD"))
                 self.assertEqual(request.call_count, 3)
+                for call in request.call_args_list:
+                    connect, read = call.kwargs["timeout"]
+                    self.assertGreater(connect, 0)
+                    self.assertGreater(read, 0)
         self.assertNotIn(marker, output.getvalue())

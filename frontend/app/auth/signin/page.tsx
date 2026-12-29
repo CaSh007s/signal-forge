@@ -31,6 +31,12 @@ function SignInForm() {
   // State Machine
   const [authStatus, setAuthStatus] = useState<AuthState>("idle");
 
+  useEffect(() => {
+    if (authStatus !== "success" && authStatus !== "restored") return;
+    const timer = setTimeout(() => router.push("/dashboard"), 2000);
+    return () => clearTimeout(timer);
+  }, [authStatus, router]);
+
   // Form Data
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -138,9 +144,6 @@ function SignInForm() {
       }
     }
     setAuthStatus(restore ? "restored" : "success");
-    setTimeout(() => {
-      router.push("/dashboard");
-    }, 2000);
   };
 
   const handleGoogleLogin = async () => {

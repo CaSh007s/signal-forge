@@ -15,6 +15,7 @@ def report_cache_key(owner_id: int, ticker: str) -> str:
 # Initialize Redis Connection
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
+r = None
 try:
     r = redis.from_url(REDIS_URL, decode_responses=True)
     # Fast ping to check connection
@@ -22,9 +23,16 @@ try:
     print("✅ Redis Connected")
 except redis.RedisError:
     print("⚠️ Warning: Redis not connected. Caching disabled.")
+    if r is not None:
+        r.close()
     r = None
 
 class CacheService:
+    @staticmethod
+    def close() -> None:
+        if r is not None:
+            r.close()
+
     @staticmethod
     def get(key: str) -> Optional[Any]:
         if not r: return None

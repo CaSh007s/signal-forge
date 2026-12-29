@@ -1,21 +1,16 @@
 import os
-import warnings
+from contextlib import closing
 import yfinance as yf
 from dotenv import load_dotenv
 from langchain_core.tools import tool
+from tavily import TavilyClient
 
 # 1. Force load environment variables immediately
 load_dotenv()
 
-# 2. Suppress the specific LangChain deprecation warning
-warnings.filterwarnings("ignore", category=UserWarning, module="langchain")
-
-# 3. Use the community import
-from langchain_community.tools.tavily_search import TavilySearchResults
 from langchain_community.tools import DuckDuckGoSearchRun
 
 # Initialize Search Tools
-tavily_tool = TavilySearchResults(max_results=3)
 ddg_tool = DuckDuckGoSearchRun()
 
 @tool
@@ -82,7 +77,9 @@ def fetch_stock_data(ticker: str):
             "feed": "iex"
         }
 
-        res = requests.get(url, headers=headers, params=params)
+        from app.services.finance import ALPACA_TIMEOUT
+
+        res = requests.get(url, headers=headers, params=params, timeout=ALPACA_TIMEOUT)
         if res.status_code != 200:
             return {"error": "Alpaca stock data unavailable"}
 
@@ -104,19 +101,14 @@ def fetch_stock_data(ticker: str):
         return {"error": "Stock data lookup failed"}
 
 @tool
-def search_market_news(query: str):
+def search_market_news(query: str) -> str:
     """
     Searches for recent market news about a company or topic.
     """
     try:
-        # Use Tavily for high-quality news
-        results = tavily_tool.invoke({"query": query})
-        content = ""
-        if isinstance(results, list):
-            content = "\n".join([r.get("content", "") for r in results])
-        else:
-            content = str(results)
-        return content
+        with closing(TavilyClient()) as client:
+            response = client.search(query=query, search_depth="advanced", max_results=3)
+        return "\n".join(result.get("content", "") for result in response["results"])
     except Exception:
         print("Tavily request failed. Falling back to DuckDuckGo.")
         return ddg_tool.invoke(query)

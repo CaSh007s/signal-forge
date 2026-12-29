@@ -17,6 +17,7 @@ interface StockChartProps {
   timeframe?: string;
   onTimeframeChange?: (tf: string) => void;
   isLoading?: boolean;
+  forPrint?: boolean;
 }
 
 export function StockChart({
@@ -25,6 +26,7 @@ export function StockChart({
   timeframe,
   onTimeframeChange,
   isLoading = false,
+  forPrint = false,
 }: StockChartProps) {
   if (!data || data.length === 0) return null;
 
@@ -156,6 +158,7 @@ export function StockChart({
             />
 
             <Area
+              isAnimationActive={forPrint ? false : undefined}
               type="monotone"
               dataKey="price"
               stroke="#10b981"

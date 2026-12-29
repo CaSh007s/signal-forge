@@ -2,7 +2,7 @@
 
 ## Checkpoint
 
-Session 9 · **Phase 8 complete**. Await explicit Phase 9 approval. Incoming tree clean at `93597dd1fbaa02f54b97e92e7e395f86d76fcfc6`. Compared with `00ac1ff`, Phase 7 and SF-032 are committed. Phase 8 changes remain local. See Session 9 for deferred security decisions.
+Session 10 · **Phase 9 complete**. Await explicit Phase 10 approval. Incoming tree clean at `471194ffa52869402172e7678947f9cde6144aea`. Compared with `93597dd`, Phase 8 changes are committed. Phase 9 changes remain local.
 
 Baseline: `main` at `038859379a4b3d7c3945197a05199e394b0c3fa7` (same as local `origin/main`). Initial `git status --short --branch --untracked-files=all` showed only untracked `.vscode/settings.json`. No tracked diff. No earlier tracker or session to reconcile.
 
@@ -82,7 +82,7 @@ The Phase 0 findings below come from source inspection at the baseline commit. S
 | SF-010 | Verified | Phase 3. Frontend type-check, backend app import and API schema generation passed in disposable pnpm and uv projects. Setup and versions are below. These checks use freshly resolved compatible versions. The exact hosted packages, build and runtime services were not verified. |
 | SF-011 | Blocked | Phase 8 confirmed `backend/sql_app.db` and `dump.rdb` remain tracked by name. Phase 1 found no current source references. Their contents and deployed use are unknown. Project rules prohibit opening them, and removal or history changes require a separate retention decision. Preserve both pending that decision. |
 | SF-015 | Verified | Low · The sign-in form now displays failed callback and Google initiation messages. Brave exercised the real callback redirect without a code and a mocked provider failure. The Google button became available again. |
-| SF-016 | Confirmed | Low · Phase 9. LangChain warned about the deprecated Tavily integration. Phase 4 mocked its query, list output and DuckDuckGo exception fallback successfully. Defer migration until compatibility is established. |
+| SF-016 | Verified | Low · Phase 9. Replaced the deprecated TavilySearchResults wrapper using the existing tavily-python client. A mocked transport comparison returned the same memo with advanced search and three results. Targeted tests verified content, client closure and DuckDuckGo fallback. |
 
 ### Phase 1 removals
 
@@ -145,6 +145,18 @@ Implemented owner-specific freshness markers, post-commit invalidation, optional
 | SF-039 | Medium | Verified | A Supabase-managed account stores a placeholder in the local password column. Passing it to legacy password verification raised UnknownHashError. The mounted login route now returns its existing incorrect-credentials response (400). |
 | SF-040 | High | Blocked | SQLAlchemy startup creates users, reports and pending_analyses. Hosted schema exposure, grants and row-level security are outside repository evidence. Verify effective access for anon and authenticated roles on all three tables with authorized hosted metadata before rollout. No exposure confirmed. |
 
+### Phase 9 evidence
+
+| ID | Severity | Status | Finding and change |
+| --- | --- | --- | --- |
+| SF-041 | High | Verified | Synchronous provider, SQL and Redis calls in `backend/app/api/endpoints.py::analyze_company` stalled a 5 ms event-loop probe. With 80 ms each for ticker and chart, maximum gaps were 185.1 ms on miss, 92.7 ms on hit and 177.6 ms on force. Worker threads reduced these to 18.2, 5.9 and 6.6 ms in the same fixture. Agent invocation stays async. |
+| SF-042 | Medium | Verified | ORM expiration after pending registration caused an extra SELECT and a held connection during key and ticker lookups. Snapshotting key owner fields eliminated both. Reusing the hit transaction for cleanup reduced begins from three to two. Miss and force retain three commits for request ordering, claim and save. |
+| SF-043 | Medium | Verified | Three saved USD reports requested in EUR made three identical rate calls with a SQL connection checked out. The repeated fixture recorded one rate call and zero connections held after releasing read transactions and reusing successful rates per list. |
+| SF-044 | Medium | Verified | An exception at the lifespan yield skipped shutdown. The async and sync Redis doubles each recorded zero closes. AsyncExitStack raised both counts to one on the same interrupted shutdown. |
+| SF-045 | Medium | Verified | Brave counted two chart containers and 162 hidden print descendants on an idle synthetic report. Leaving during the export delay caused a PDF failure alert on the dashboard. On-demand rendering left one idle chart and zero print nodes before and after two downloads. Navigating away canceled export without alerts or extra downloads. |
+| SF-046 | Low | Verified | Sign-in, signup, settings save and clipboard feedback scheduled timers without cleanup. Bound them to their views. Brave checked canceled sign-in navigation, normal redirects, clipboard reset and settings save. |
+| SF-047 | Medium | Verified | Both Alpaca requests omitted timeouts in a transport probe. Set 5 seconds for connection and 30 seconds for read inactivity. Both calls recorded the new limits and injected timeouts preserved the existing tool error and unavailable chart paths. |
+
 ## Roadmap and dependencies
 
 - [x] **0 — Baseline.** Map code and flows, capture evidence and limitations, establish this checkpoint.
@@ -156,7 +168,7 @@ Implemented owner-specific freshness markers, post-commit invalidation, optional
 - [x] **6 — UI reliability.** Fixed archive request states, OAuth errors, agent error visibility, chart timeframe recovery and narrow or short viewport clipping. Verified in headless Brave with synthetic fixtures.
 - [x] **7 — State and persistence.** Verified SF-027–031, revisited SF-001/004/009/022 and checked session transitions, preferences, local flags, conflicts, counters and cache marker lifetimes. Offline-first sync is **Not Applicable** because there is no offline queue or service worker. Preserve network error recovery.
 - [x] **8 — Security and privacy.** Reviewed auth boundaries, MFA, owner checks, key handling, metadata exports, logging, CORS and retained artifacts. Rechecked SF-001/002/005/011. See SF-011/034/040 for remaining decisions and hosted evidence.
-- [ ] **9 — Performance and resource use.** Examine synchronous work in async analysis, repeated report conversions/commits, provider calls, Redis lifecycle, subscriptions, timers and chart/PDF memory. Measure before optimizing.
+- [x] **9 — Performance and resource use.** Measured event-loop stalls, SQL transactions, conversions, provider calls, Redis shutdown and report rendering. Verified SF-016 and SF-041–047. Reviewed subscriptions and timer cleanup. See Session 10 for fixture limits.
 - [ ] **10 — Regression and readiness.** Reconcile all IDs and residual risks. With approval and isolated fixtures, run applicable full suites, build and browser flows. Record evidence and missing coverage. Lint remains subject to the standing restriction. No deployment implied.
 
 ## Session 1 handoff
@@ -336,3 +348,22 @@ From `backend/`, ran a synthetic startup probe with `uv run --project /tmp/signa
 ### Next session
 
 Wait for Phase 9 approval. Read this file, inspect the working tree including `backend/test_security.py` and compare HEAD with `93597dd`. Start with `backend/app/api/endpoints.py::analyze_company`. Measure event-loop responsiveness during synthetic ticker and chart delays and count SF-027 SQL transactions on hits and misses. Review resource cleanup and SF-016 within Phase 9. Stop before Phase 10.
+
+## Session 10 handoff
+
+### Changes and decisions
+
+- `backend/app/api/endpoints.py` runs synchronous analysis stages sequentially in FastAPI workers around the async agent call. `backend/app/services/gemini_resolver.py` provides the key owner snapshot. `backend/app/services/pending_analysis.py` reuses the successful cache read for cleanup. Registration still precedes external calls so a purge can cancel unresolved work. SF-027 ordering, failures, owner isolation and Redis outage tests passed.
+- Archive and chart reads release SQL before external lookups. `backend/app/services/finance.py` reuses successful rates within one archive response. It and `backend/app/agent/tools.py` use a shared Alpaca timeout chosen for this phase. The existing Tavily SDK replaces the deprecated wrapper, keeps advanced depth and three results, closes per call and falls back to DuckDuckGo. Removed the old warning filter. `backend/app/main.py` and `backend/app/services/cache.py` close Redis clients on exit, including interrupted startup or shutdown. Extended `backend/test_reports.py` and `backend/test_security.py`.
+- `frontend/app/(app)/reports/[id]/ReportClient.tsx` creates print content and imports PDF libraries only on demand. It cancels export delays, ignores abandoned capture results and clears clipboard feedback timers. `frontend/components/stock-chart.tsx` disables animation for print only. `frontend/app/auth/{signin,signup}/page.tsx` and `frontend/app/(app)/settings/page.tsx` clean up redirect and refresh timers. User, sidebar, navbar, workspace channel and agent event subscriptions already have cleanup. Updated this tracker. No deletions, dependency changes, commits or deployment.
+
+### Verification and limits
+
+- From backend, used `uv run --project /tmp/signal-forge-phase3.Vg83uw/backend --no-sync --offline --cache-dir /tmp/signal-forge-phase3.Vg83uw/uv-cache python -B`. Inline probes used HTTPX ASGITransport, SQLite event counters, a real ORM user, fake Redis and delayed providers. SF-041 records single-run maximum scheduling gaps, not production latency. SELECT counts fell from 6/3/6 to 5/2/5 on miss/hit/force. The agent, ticker and chart phases run outside SQL transactions. A three-report fixture checked conversion calls and connection checkouts. The interrupted lifespan fixture verified both Redis close calls.
+- With that prefix, `-m unittest -v test_reports.ReportTests test_analysis.AnalysisTests test_security.SecurityTests.test_redis_startup_does_not_log_credentials test_security.SecurityTests.test_interrupted_lifespan_closes_both_redis_clients test_security.SecurityTests.test_news_client_closes_on_success_and_fallback test_security.SecurityTests.test_admin_key_requires_full_address` passed 24 tests. A separate `-m unittest -v test_security.SecurityTests.test_provider_errors_remain_private` passed after setting Alpaca timeouts. Tavily transport comparison used synthetic data. Initial incomplete mocks hit blocked DNS. Mocking the HTTP session verified the real SDK request options and output. Existing langchain-community (DuckDuckGo) and Pydantic deprecation warnings remain.
+- `pnpm --dir /tmp/signal-forge-phase3.Vg83uw/frontend exec tsc --noEmit --incremental false --pretty false` passed with current sources. In the temporary Next dev tree with fake accounts, fallback fonts and intercepted API calls on 127.0.0.1:3699, `pnpm --dir /tmp/signal-forge-phase3.Vg83uw/browser-check exec node phase9.cjs` and the same command with `timers9.cjs` passed. A 90-point chart and 12-section report verified timeframe selection, two downloads, cleanup and navigation during export. Timer checks covered clipboard, profile save, leaving sign-in early and normal signup/sign-in redirects. Server stopped. `git diff --check` passed.
+- The browser measured mounted elements, not heap size. PDF contents and hosted font fidelity remain unchecked. In-progress image capture may finish after navigation, with its result discarded. Real PostgreSQL contention, worker saturation, live providers and hosted Redis require separate verification.
+
+### Next session
+
+Wait for Phase 10 approval. Read the tracker, inspect status and compare HEAD to `471194f`. Reconcile outstanding SF-011/034/040, the Render startup check, hosted verification limits and remaining warnings before making a readiness assessment. Refresh the temporary source copies to replace fixtures before type checking or building. Confirm explicit full-suite and production-build scope under project rules. Use isolated regression data and preserve the existing prohibition on linting and deployments.

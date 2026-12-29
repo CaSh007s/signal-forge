@@ -1,4 +1,5 @@
 import os
+from dataclasses import dataclass
 from fastapi import HTTPException
 from typing import Optional
 from app.services.supabase_client import get_user_gemini_key
@@ -16,7 +17,13 @@ def is_admin_email(email: str) -> bool:
     address = email.strip().lower()
     return "@" in address and address in admin_emails
 
-def resolve_gemini_key(user: User) -> Optional[str]:
+@dataclass(frozen=True)
+class KeyOwner:
+    email: str
+    supabase_uid: str | None
+
+
+def resolve_gemini_key(user: User | KeyOwner) -> Optional[str]:
     # 1. Admin Bypass
     if is_admin_email(user.email):
         if SERVER_GOOGLE_API_KEY:

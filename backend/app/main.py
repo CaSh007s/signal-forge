@@ -1,12 +1,15 @@
 import os
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 from dotenv import load_dotenv
 from fastapi import FastAPI
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from redis import asyncio as aioredis
 from fastapi_limiter import FastAPILimiter
 from app import models
 from app.db import engine
+from app.services.cache import CacheService
 from app.api import endpoints, auth, reports, user_keys
 
 # Load Env Vars
@@ -14,27 +17,22 @@ load_dotenv()
 
 # Lifespan event to handle startup and shutdown tasks
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    # 1. Create DB Tables
-    models.Base.metadata.create_all(bind=engine)
-    print("✅ Database Tables Verified")
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with AsyncExitStack() as resources:
+        resources.push_async_callback(run_in_threadpool, CacheService.close)
+        models.Base.metadata.create_all(bind=engine)
+        print("✅ Database Tables Verified")
 
-    # 2. Connect to Redis (Using Env Var)
-    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
-    try:
-        redis = aioredis.from_url(redis_url, encoding="utf-8", decode_responses=True)
-        await FastAPILimiter.init(redis)
-        print("✅ Redis Rate Limiter Initialized")
-    except Exception:
-        print("⚠️ Redis rate limiter initialization failed")
-    
-    yield
-    
-    # Close Redis on shutdown if it was initialized
-    try:
-        await redis.close()
-    except UnboundLocalError:
-        pass # Redis wasn't initialized
+        redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
+        try:
+            redis = aioredis.from_url(redis_url, encoding="utf-8", decode_responses=True)
+            resources.push_async_callback(redis.aclose)
+            await FastAPILimiter.init(redis)
+            print("✅ Redis Rate Limiter Initialized")
+        except Exception:
+            print("⚠️ Redis rate limiter initialization failed")
+
+        yield
 
 app = FastAPI(title="SignalForge API", version="0.1.0", lifespan=lifespan)
 

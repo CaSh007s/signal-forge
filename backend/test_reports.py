@@ -5,14 +5,15 @@ import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from threading import Event
+from threading import Event, get_ident
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import AsyncMock, Mock, patch
 
+from fastapi import Depends
 from fastapi.testclient import TestClient
 from redis.exceptions import ConnectionError as RedisUnavailable
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -67,7 +68,8 @@ class ReportTests(TestCase):
         self.enterContext(patch.object(cache, "r", self.redis))
 
     def owner(self, user_id: int, currency: str) -> None:
-        self.user = SimpleNamespace(id=user_id, global_currency=currency, supabase_uid=str(user_id))
+        self.user = SimpleNamespace(id=user_id, email=f"{user_id}@example.invalid",
+                                    global_currency=currency, supabase_uid=str(user_id))
 
     def store(self, key: str, ttl: int, data: str) -> None:
         self.assertEqual(ttl, 43200)
@@ -85,6 +87,69 @@ class ReportTests(TestCase):
         response = self.client.post("/api/analyze", json={"query": ticker, "force_regenerate": force})
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
+
+    def test_analysis_keeps_provider_waits_off_loop_and_outside_transactions(self) -> None:
+        from app.api import endpoints
+        from app.db import get_db
+        from app.models import User
+
+        sessions: list[Session] = []
+        provider_calls: list[tuple[int, bool]] = []
+        transactions: list[int] = []
+        loop_threads: list[int] = []
+
+        def owner(db: Session = Depends(get_db)) -> User:
+            sessions.append(db)
+            return db.query(User).filter_by(id=1).one()
+
+        def observe() -> None:
+            provider_calls.append((get_ident(), sessions[-1].in_transaction()))
+
+        def key(user: object) -> str:
+            self.assertEqual(getattr(user, "email"), "1@example.invalid")
+            observe()
+            return "fixture"
+
+        def ticker(query: str, api_key: str) -> str:
+            observe()
+            return query
+
+        def history(symbol: str, currency: str) -> dict:
+            observe()
+            return self.history(symbol, currency)
+
+        async def agent(state: dict) -> dict:
+            loop_threads.append(get_ident())
+            return {"messages": [SimpleNamespace(content="Memo")]}
+
+        event.listen(self.sessions.kw["bind"], "begin", lambda conn: transactions.append(get_ident()))
+        self.client.app.dependency_overrides[endpoints.get_current_user] = owner
+        endpoints.resolve_gemini_key.side_effect = key
+        endpoints.resolve_ticker.side_effect = ticker
+        endpoints.get_stock_history.side_effect = history
+        self.agent.side_effect = agent
+        first = self.analyze()
+        self.assertEqual(len(transactions), 3)
+        self.assertEqual(len(provider_calls), 3)
+        self.assertTrue(all(thread != loop_threads[0] for thread, _ in provider_calls))
+        transactions.clear()
+        self.assertEqual(self.analyze(), first)
+        self.assertEqual(len(transactions), 2)
+        self.assertEqual(len(provider_calls), 5)
+        self.assertFalse(any(held for _, held in provider_calls))
+
+    def test_archive_reuses_rate_only_within_request(self) -> None:
+        from app.services import finance
+
+        self.analyze("IBM")
+        self.analyze("AMD")
+        self.owner(1, "EUR")
+        with patch.object(finance, "get_conversion_rate", side_effect=[2.0, 3.0]) as rate:
+            for expected in (20, 30):
+                reports = self.client.get("/api/reports").json()
+                prices = [r["chart_data"]["history"][0]["price"] for r in reports]
+                self.assertEqual(prices, [expected, expected])
+            self.assertEqual(rate.call_count, 2)
 
     def test_same_ticker_isolated_by_owner_and_currency(self) -> None:
         self.entries["report:IBM"] = json.dumps({"id": 999, "report_content": "Legacy"})

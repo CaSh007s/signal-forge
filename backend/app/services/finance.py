@@ -4,6 +4,9 @@ import requests
 from datetime import datetime, timedelta
 from app.services.cache import CacheService
 
+# Requests uses separate connect and read timeouts, in seconds.
+ALPACA_TIMEOUT = (5, 30)
+
 def get_conversion_rate(base: str, target: str) -> float | None:
     if base == target: return 1.0
     
@@ -28,16 +31,23 @@ def get_conversion_rate(base: str, target: str) -> float | None:
     
     return None
 
-def convert_chart_data(chart_data: dict, target_currency: str) -> dict:
+def convert_chart_data(
+    chart_data: dict, target_currency: str, rates: dict[tuple[str, str], float] | None = None
+) -> dict:
     """Converts a chart_data dictionary to a new target_currency."""
     if not chart_data or chart_data.get("currency") == target_currency:
         return chart_data
         
     base_currency = chart_data.get("currency", "USD")
-    rate = get_conversion_rate(base_currency, target_currency)
-    
+    pair = (base_currency, target_currency)
+    if rates is None:
+        rates = {}
+    rate = rates.get(pair)
+    if rate is None:
+        rate = get_conversion_rate(base_currency, target_currency)
     if rate is None:
         return chart_data
+    rates[pair] = rate
         
     new_history = []
     for item in chart_data.get("history", []):
@@ -124,7 +134,7 @@ def get_stock_history(query: str, target_currency: str = "USD", timeframe: str =
                 "feed": "iex"
             }
 
-            res = requests.get(url, headers=headers, params=params)
+            res = requests.get(url, headers=headers, params=params, timeout=ALPACA_TIMEOUT)
             if res.status_code != 200:
                 print("Alpaca request failed", res.status_code)
                 return None
