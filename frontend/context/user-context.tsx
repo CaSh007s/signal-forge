@@ -61,7 +61,9 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         setRefreshFailed(true);
         return;
       }
-      if (assurance.data.currentLevel === "aal1" && assurance.data.nextLevel === "aal2") {
+      // Enrollment can change after the cached session was issued.
+      const enrolled = user.factors?.some((factor) => factor.status === "verified");
+      if (assurance.data.currentLevel === "aal1" && (enrolled || assurance.data.nextLevel === "aal2")) {
         setUser(null);
         router.replace("/auth/signin?mfa_required=true");
         return;

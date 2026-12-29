@@ -53,10 +53,11 @@ function SignInForm() {
         data: { session },
       } = await supabase.auth.getSession();
 
-      if (session || isMfaForced) {
-        const { data: aalData } =
-          await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-        if (aalData?.currentLevel === "aal1" && aalData?.nextLevel === "aal2") {
+      if (session) {
+        const assurance = await supabase.auth.mfa
+          .getAuthenticatorAssuranceLevel(isMfaForced ? session.access_token : undefined)
+          .catch(() => null);
+        if (assurance?.data?.currentLevel === "aal1" && assurance.data.nextLevel === "aal2") {
           setAuthStatus("needs_2fa");
         }
       }
